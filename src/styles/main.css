@@ -1052,6 +1052,29 @@ body.touch .desktop-only {
   display: block;
 }
 
+/* keyboard / gamepad: the full arc gauge sits in the bottom-right corner, clear of the car */
+body:not(.touch) .speedo {
+  left: auto;
+  right: calc(var(--sar) + 2.5vw);
+  bottom: calc(var(--sab) + 2.5vh);
+  transform: none;
+}
+
+/* touch: a compact readout tucked under the car, between the control clusters */
+body.touch .speedo {
+  bottom: calc(var(--sab) + 0.8vh);
+  width: clamp(112px, calc(var(--u) * 15), 170px);
+}
+
+body.touch .speedo-arc {
+  display: none;
+}
+
+body.touch .speed-val {
+  margin-top: 0;
+  font-size: clamp(22px, calc(var(--u) * 3.6), 36px);
+}
+
 .arc-bg,
 .arc-fg {
   fill: none;
@@ -1682,7 +1705,7 @@ input[type='range']::-moz-range-thumb {
     grid-template-columns: repeat(2, 1fr);
   }
 
-  .speedo {
+  body .speedo.speedo {
     bottom: calc(var(--sab) + 40vh);
   }
 }
