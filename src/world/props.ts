@@ -1,0 +1,227 @@
+import { BufferGeometry, Color, CylinderGeometry, DodecahedronGeometry, PlaneGeometry, Vector3 } from 'three';
+import { Rng } from '../core/math';
+import { beam, box, merge, paint, rawGeometry } from './geo';
+import { ROAD_HALF } from './Track';
+
+/** Curved palm tree with serrated, drooping fronds (vertex coloured). Base at origin. */
+export function palmGeometry(seed = 3): BufferGeometry {
+  const rng = new Rng(seed);
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const c = new Color();
+
+  // trunk
+  const H = 7.6;
+  const rings = 14;
+  const radial = 7;
+  const bend = 0.9;
+  for (let i = 0; i <= rings; i++) {
+    const t = i / rings;
+    const cx = bend * t * t;
+    const cy = H * t;
+    const r = 0.25 * (1 - 0.38 * t) + (i % 2 ? 0.025 : 0);
+    c.set(i % 2 ? '#7a5c3e' : '#5e452f');
+    for (let j = 0; j <= radial; j++) {
+      const a = (j / radial) * Math.PI * 2;
+      pos.push(cx + Math.cos(a) * r, cy, Math.sin(a) * r);
+      nrm.push(Math.cos(a), 0.15, Math.sin(a));
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  for (let i = 0; i < rings; i++) {
+    for (let j = 0; j < radial; j++) {
+      const a = i * (radial + 1) + j;
+      const b = a + radial + 1;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+
+  // fronds
+  const top = new Vector3(bend, H, 0);
+  const fronds = 10;
+  const segs = 14;
+  for (let f = 0; f < fronds; f++) {
+    const az = (f / fronds) * Math.PI * 2 + rng.range(-0.2, 0.2);
+    const L = rng.range(3.1, 4.0);
+    const lift = rng.range(0.4, 0.9);
+    const droop = rng.range(1.4, 2.2);
+    const dx = Math.cos(az);
+    const dz = Math.sin(az);
+    const sx = -dz;
+    const sz = dx;
+    const base = pos.length / 3;
+    for (let k = 0; k <= segs; k++) {
+      const u = k / segs;
+      const spx = top.x + dx * L * u;
+      const spy = top.y + lift * u - droop * u * u;
+      const spz = top.z + dz * L * u;
+      let w = 0.62 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.1)), 0.6);
+      if (k % 2 === 1) w *= 0.45; // serrated leaflets
+      const fold = 0.16 * w;
+      const shade = 0.75 + 0.25 * (1 - u);
+      c.set('#3d7a35').multiplyScalar(shade);
+      const cl = c.clone().multiplyScalar(0.8);
+      pos.push(spx + sx * w, spy - fold, spz + sz * w);
+      pos.push(spx, spy, spz);
+      pos.push(spx - sx * w, spy - fold, spz - sz * w);
+      for (let v = 0; v < 3; v++) nrm.push(0, 1, 0);
+      col.push(cl.r, cl.g, cl.b, c.r * 1.1, c.g * 1.1, c.b * 1.1, cl.r, cl.g, cl.b);
+    }
+    for (let k = 0; k < segs; k++) {
+      const a = base + k * 3;
+      const b = a + 3;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+      idx.push(a + 1, b + 1, a + 2, b + 1, b + 2, a + 2);
+    }
+  }
+  const trunkAndFronds = rawGeometry(pos, nrm, col, idx);
+  const nuts: BufferGeometry[] = [];
+  for (let i = 0; i < 4; i++) {
+    const g = new DodecahedronGeometry(0.17, 0);
+    const a = (i / 4) * Math.PI * 2;
+    g.translate(top.x + Math.cos(a) * 0.22, top.y - 0.25, Math.sin(a) * 0.22);
+    nuts.push(paint(g, '#4a3a1e'));
+  }
+  return merge([trunkAndFronds, ...nuts]);
+}
+
+/** Street light pole with the arm pointing towards -X. Lamp head returned separately. */
+export function streetLightGeometry(): { pole: BufferGeometry; head: BufferGeometry; lampOffset: Vector3 } {
+  const dark = '#3b3e46';
+  const parts: BufferGeometry[] = [];
+  const pole = new CylinderGeometry(0.08, 0.14, 9.2, 8);
+  pole.translate(0, 4.6, 0);
+  parts.push(paint(pole, dark));
+  const base = new CylinderGeometry(0.22, 0.27, 0.7, 8);
+  base.translate(0, 0.35, 0);
+  parts.push(paint(base, '#2c2e33'));
+  parts.push(beam(new Vector3(0, 9.0, 0), new Vector3(-1.6, 9.45, 0), 0.09, 0.09, dark));
+  parts.push(beam(new Vector3(-1.6, 9.45, 0), new Vector3(-2.75, 9.4, 0), 0.08, 0.08, dark));
+  parts.push(box(1.1, 0.16, 0.42, -2.95, 9.38, 0, '#2a2c31'));
+  const head = new PlaneGeometry(0.95, 0.32);
+  head.rotateX(Math.PI / 2);
+  head.translate(-2.95, 9.29, 0);
+  return { pole: merge(parts), head: merge([paint(head, '#ffffff')]), lampOffset: new Vector3(-2.95, 9.2, 0) };
+}
+
+/** Cable-stayed bridge tower spanning the road (local X across road, -Z forward). */
+export function bridgeTowerGeometry(): BufferGeometry {
+  const concrete = '#b8b2a8';
+  const cable = '#e8e6e0';
+  const parts: BufferGeometry[] = [];
+  const legX = ROAD_HALF + 3.2;
+  const topY = 52;
+  for (const s of [-1, 1]) {
+    parts.push(beam(new Vector3(s * (legX + 1.2), -26, 0), new Vector3(s * legX, topY, 0), 2.6, 2.8, concrete));
+  }
+  parts.push(box(legX * 2 + 2.6, 2.2, 2.4, 0, 24, 0, concrete));
+  parts.push(box(legX * 2 + 2.2, 2.6, 2.4, 0, topY - 3, 0, concrete));
+  for (const s of [-1, 1]) {
+    for (const zDir of [-1, 1]) {
+      for (let k = 0; k < 5; k++) {
+        const z = zDir * (14 + k * 11);
+        const yTop = topY - 6 - k * 2.2;
+        parts.push(beam(new Vector3(s * legX, yTop, zDir * 0.6), new Vector3(s * (ROAD_HALF + 1.0), 1.0, z), 0.09, 0.09, cable));
+      }
+    }
+  }
+  return merge(parts);
+}
+
+/** Pillar pair under a bridge deck; unit height (scale Y to fit), base at origin. */
+export function bridgePillarGeometry(): BufferGeometry {
+  const parts: BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    const c = new CylinderGeometry(1.0, 1.15, 1, 10);
+    c.translate(s * 4.6, 0.5, 0);
+    parts.push(paint(c, '#a59f95'));
+  }
+  return merge(parts);
+}
+
+/** Overhead highway sign gantry. Returns frame and sign faces (UV mapped to the sign atlas). */
+export function gantryGeometry(): { frame: BufferGeometry; signs: BufferGeometry } {
+  const steel = '#7c8088';
+  const parts: BufferGeometry[] = [];
+  const px = ROAD_HALF + 1.1;
+  for (const s of [-1, 1]) {
+    parts.push(box(0.4, 8.6, 0.4, s * px, 4.3, 0, steel));
+    parts.push(box(0.9, 0.5, 0.9, s * px, 0.25, 0, '#55585e'));
+  }
+  parts.push(box(px * 2 + 0.4, 0.28, 0.28, 0, 8.25, 0, steel));
+  parts.push(box(px * 2 + 0.4, 0.22, 0.22, 0, 7.35, 0, steel));
+  for (let i = -6; i <= 6; i++) {
+    parts.push(beam(new Vector3(i * 1.3, 7.35, 0), new Vector3(i * 1.3 + 0.65, 8.25, 0), 0.08, 0.08, steel));
+  }
+  // sign backs
+  parts.push(box(6.8, 2.7, 0.12, -3.7, 6.6, -0.22, '#2c4f3a'));
+  parts.push(box(6.8, 2.7, 0.12, 3.7, 6.6, -0.22, '#2c4f3a'));
+  const a = new PlaneGeometry(6.8, 2.7);
+  a.translate(-3.7, 6.6, -0.15);
+  setUvRect(a, 0, 0, 0.5, 1);
+  const b = new PlaneGeometry(6.8, 2.7);
+  b.translate(3.7, 6.6, -0.15);
+  setUvRect(b, 0.5, 0, 1, 1);
+  return { frame: merge(parts), signs: merge([a, b]) };
+}
+
+/** Roadside billboard facing +Z: frame + face (face UVs map to quadrant `q` of a 2x2 atlas). */
+export function billboardGeometry(q: number): { frame: BufferGeometry; face: BufferGeometry } {
+  const parts: BufferGeometry[] = [];
+  parts.push(box(0.35, 6, 0.35, -2.6, 3, -0.32, '#45474d'));
+  parts.push(box(0.35, 6, 0.35, 2.6, 3, -0.32, '#45474d'));
+  parts.push(box(9.4, 4.6, 0.3, 0, 7.6, -0.12, '#2b2c31'));
+  parts.push(box(9.4, 0.2, 1.0, 0, 5.2, 0.2, '#45474d'));
+  const face = new PlaneGeometry(9, 4.2);
+  face.translate(0, 7.6, 0.06);
+  const u0 = (q % 2) * 0.5;
+  const v0 = q < 2 ? 0.5 : 0;
+  setUvRect(face, u0, v0, u0 + 0.5, v0 + 0.5);
+  return { frame: merge(parts), face: merge([face]) };
+}
+
+/** Small sailing yacht. */
+export function boatGeometry(): BufferGeometry {
+  const parts: BufferGeometry[] = [];
+  // hull from a lofted set of boxes
+  parts.push(box(2.6, 1.0, 8, 0, 0.5, 0, '#f2f2ee'));
+  parts.push(beam(new Vector3(0, 0.5, -4), new Vector3(0, 0.7, -5.6), 1.6, 0.9, '#f2f2ee'));
+  parts.push(box(2.66, 0.18, 8.05, 0, 0.35, 0, '#22406e'));
+  parts.push(box(1.6, 0.8, 2.8, 0, 1.3, 0.8, '#e6e4dc'));
+  parts.push(box(1.62, 0.25, 2.82, 0, 1.45, 0.8, '#2c3a4a'));
+  const mast = new CylinderGeometry(0.07, 0.09, 11, 5);
+  mast.translate(0, 6.4, -0.6);
+  parts.push(paint(mast, '#c8c8c8'));
+  // sail: one triangle (double sided via two windings)
+  const p = [0, 1.6, -0.7, 0, 11.6, -0.7, 0, 1.6, 3.6];
+  const sail = rawGeometry(
+    [...p, ...p],
+    [1, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0],
+    [0.95, 0.94, 0.9, 0.95, 0.94, 0.9, 0.95, 0.94, 0.9, 0.85, 0.84, 0.8, 0.85, 0.84, 0.8, 0.85, 0.84, 0.8],
+    [0, 1, 2, 3, 5, 4],
+  );
+  parts.push(sail);
+  return merge(parts);
+}
+
+/** Tiered skyscraper (unit footprint 1x1, unit height). Base at origin. */
+export function towerGeometry(): BufferGeometry {
+  const parts: BufferGeometry[] = [];
+  parts.push(box(1, 0.62, 1, 0, 0.31, 0, '#ffffff'));
+  parts.push(box(0.82, 0.24, 0.82, 0, 0.62 + 0.12, 0, '#ffffff'));
+  parts.push(box(0.6, 0.14, 0.6, 0, 0.86 + 0.07, 0, '#ffffff'));
+  return merge(parts);
+}
+
+export function unitBoxGeometry(): BufferGeometry {
+  return merge([box(1, 1, 1, 0, 0.5, 0, '#ffffff')]);
+}
+
+function setUvRect(g: BufferGeometry, u0: number, v0: number, u1: number, v1: number): void {
+  const uv = g.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
+  }
+}
