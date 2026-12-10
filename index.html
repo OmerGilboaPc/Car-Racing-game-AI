@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#07060d" />
+    <meta name="description" content="Street Rush – a neon coastal-city 3D arcade racer. Weave through traffic, beat rivals, unlock cars. Runs in the browser on phones and desktops." />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Street Rush" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>Street Rush</title>
+  </head>
+  <body>
+    <canvas id="game" aria-label="Street Rush game view"></canvas>
+
+    <div id="ui">
+      <!-- damage / transition overlays -->
+      <div id="flash" class="flash"></div>
+      <div id="fade" class="fade"></div>
+
+      <!-- LOADING -->
+      <section id="screen-loading" class="screen active" aria-live="polite">
+        <div class="loading-wrap">
+          <div class="logo big"><span class="logo-street">STREET</span><span class="logo-rush">RUSH</span></div>
+          <div class="loader"><div class="loader-bar" id="loader-bar"></div></div>
+          <div class="loading-text" id="loading-text">Building the city…</div>
+          <button class="btn primary pulse hidden" id="btn-tap">TAP TO PLAY</button>
+          <div class="loading-hint" id="loading-hint">Best in landscape · Sound on</div>
+        </div>
+      </section>
+
+      <!-- MAIN MENU -->
+      <section id="screen-menu" class="screen">
+        <div class="topbar">
+          <div class="spacer"></div>
+          <div class="chip coins"><i class="coin-ico"></i><span id="menu-coins">0</span></div>
+        </div>
+        <div class="menu-col">
+          <div class="logo"><span class="logo-street">STREET</span><span class="logo-rush">RUSH</span></div>
+          <div class="menu-sub">Neon Bay · Coastal Night Runs</div>
+          <nav class="menu-buttons">
+            <button class="btn primary xl" id="btn-play"><span>PLAY</span><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg></button>
+            <button class="btn" id="btn-garage"><svg viewBox="0 0 24 24"><path d="M5 11l1.5-4.5A2 2 0 0 1 8.4 5h7.2a2 2 0 0 1 1.9 1.5L19 11v6a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H8v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1zM7.5 14a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm9 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM7 10h10l-1-3H8z" /></svg><span>GARAGE</span></button>
+            <button class="btn" id="btn-settings"><svg viewBox="0 0 24 24"><path d="M19.4 13a7.8 7.8 0 0 0 0-2l2.1-1.6-2-3.4-2.5 1a7.4 7.4 0 0 0-1.7-1l-.4-2.7h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.4L4.6 11a7.8 7.8 0 0 0 0 2l-2.1 1.6 2 3.4 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.7h4l.4-2.7a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.4zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" /></svg><span>SETTINGS</span></button>
+          </nav>
+          <div class="menu-best">
+            <div><label>ENDLESS BEST</label><b id="menu-best-endless">0</b></div>
+            <div><label>TIME ATTACK BEST</label><b id="menu-best-ta">0</b></div>
+          </div>
+        </div>
+        <div class="menu-car">
+          <div class="menu-car-name" id="menu-car-name">VORTEX GT</div>
+        </div>
+        <div class="keys-hint desktop-only">
+          <span><kbd>←</kbd><kbd>→</kbd> steer</span><span><kbd>↑</kbd> gas</span><span><kbd>↓</kbd> brake</span><span><kbd>Space</kbd> nitro</span><span><kbd>Esc</kbd> pause</span><span><kbd>M</kbd> mute</span>
+        </div>
+      </section>
+
+      <!-- MODE SELECT -->
+      <section id="screen-mode" class="screen">
+        <div class="topbar">
+          <button class="icon-btn" id="btn-mode-back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+          <h2>SELECT MODE</h2>
+          <div class="chip coins"><i class="coin-ico"></i><span class="coins-val">0</span></div>
+        </div>
+        <div class="mode-cards">
+          <button class="mode-card" data-mode="endless">
+            <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M18.6 6.6c-1.6 0-3 .8-4.4 2.1L12 10.9 9.8 8.7C8.4 7.4 7 6.6 5.4 6.6 2.9 6.6 1 8.6 1 12s1.9 5.4 4.4 5.4c1.6 0 3-.8 4.4-2.1L12 13.1l2.2 2.2c1.4 1.3 2.8 2.1 4.4 2.1 2.5 0 4.4-2 4.4-5.4s-1.9-5.4-4.4-5.4zM8.4 13.9c-1 .9-2 1.5-3 1.5-1.3 0-2.4-1.1-2.4-3.4s1.1-3.4 2.4-3.4c1 0 2 .6 3 1.5l2.2 1.9zm10.2 1.5c-1 0-2-.6-3-1.5L13.4 12l2.2-1.9c1-.9 2-1.5 3-1.5 1.3 0 2.4 1.1 2.4 3.4s-1.1 3.4-2.4 3.4z" /></svg></div>
+            <h3>ENDLESS</h3>
+            <p>Three lives. Traffic gets heavier the further you go. Chain overtakes and near misses for huge multipliers.</p>
+            <div class="mode-best">BEST <b id="mode-best-endless">0</b></div>
+          </button>
+          <button class="mode-card" data-mode="timeattack">
+            <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M15 1H9v2h6zm-4 13h2V8h-2zm8-6.6 1.4-1.4c-.4-.5-.9-1-1.4-1.4L17.6 6A9 9 0 1 0 21 13a8.9 8.9 0 0 0-2-5.6zM12 20a7 7 0 1 1 0-14 7 7 0 0 1 0 14z" /></svg></div>
+            <h3>TIME ATTACK</h3>
+            <p>Beat the clock. Every checkpoint gate adds time, crashes cost seconds. How far can you push it?</p>
+            <div class="mode-best">BEST <b id="mode-best-ta">0</b></div>
+          </button>
+        </div>
+      </section>
+
+      <!-- GARAGE -->
+      <section id="screen-garage" class="screen">
+        <div class="topbar">
+          <button class="icon-btn" id="btn-garage-back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+          <h2>GARAGE</h2>
+          <div class="chip coins"><i class="coin-ico"></i><span class="coins-val">0</span></div>
+        </div>
+        <button class="garage-arrow left" id="btn-car-prev" aria-label="Previous car"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+        <button class="garage-arrow right" id="btn-car-next" aria-label="Next car"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg></button>
+        <div class="garage-panel">
+          <div class="garage-info">
+            <div class="garage-index" id="garage-index">1 / 6</div>
+            <div class="garage-name" id="garage-name">VORTEX GT</div>
+            <div class="garage-tag" id="garage-tag">Balanced grand tourer</div>
+            <div class="garage-dots" id="garage-dots"></div>
+          </div>
+          <div class="garage-stats">
+            <div class="stat"><label>TOP SPEED</label><div class="bar"><i id="stat-speed"></i></div><b id="stat-speed-val">250</b></div>
+            <div class="stat"><label>ACCEL</label><div class="bar"><i id="stat-accel"></i></div><b id="stat-accel-val">5</b></div>
+            <div class="stat"><label>HANDLING</label><div class="bar"><i id="stat-handling"></i></div><b id="stat-handling-val">5</b></div>
+            <div class="stat"><label>NITRO</label><div class="bar"><i id="stat-nitro"></i></div><b id="stat-nitro-val">5</b></div>
+          </div>
+          <button class="btn primary garage-action" id="btn-car-action">SELECTED</button>
+        </div>
+      </section>
+
+      <!-- HUD -->
+      <section id="screen-hud" class="screen hud">
+        <div class="hud-top">
+          <div class="hud-score">
+            <div class="score-val" id="hud-score">0</div>
+            <div class="score-row">
+              <span class="mult" id="hud-mult">x1.0</span>
+              <div class="chain"><i id="hud-chain"></i></div>
+            </div>
+            <div class="hud-dist" id="hud-dist">0.0 km</div>
+          </div>
+          <div class="hud-center">
+            <div class="hearts" id="hud-hearts"><i></i><i></i><i></i></div>
+            <div class="timer hidden" id="hud-timer">45.0</div>
+            <div class="checkpoint-dist hidden" id="hud-cp">CHECKPOINT 1200 m</div>
+            <div class="rival hidden" id="hud-rival">RIVAL <b>0 m</b></div>
+          </div>
+          <div class="hud-right">
+            <div class="chip coins small"><i class="coin-ico"></i><span id="hud-coins">0</span></div>
+            <button class="icon-btn" id="btn-pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg></button>
+          </div>
+        </div>
+        <div class="fps hidden" id="hud-fps">60 FPS</div>
+        <div class="popups" id="popups"></div>
+        <div class="countdown" id="countdown"></div>
+
+        <div class="speedo" id="speedo">
+          <svg viewBox="0 0 200 120" class="speedo-arc">
+            <path class="arc-bg" d="M20 110 A 80 80 0 0 1 180 110" />
+            <path class="arc-fg" id="speedo-arc" d="M20 110 A 80 80 0 0 1 180 110" />
+          </svg>
+          <div class="speed-val" id="hud-speed">0</div>
+          <div class="speed-unit">KM/H · <span id="hud-gear">1</span></div>
+          <div class="nitro-bar"><i id="hud-nitro"></i><span>NITRO</span></div>
+        </div>
+
+        <div class="touch-controls" id="touch">
+          <div class="tc-left">
+            <button class="tc-btn steer" data-ctl="left" aria-label="Steer left"><svg viewBox="0 0 24 24"><path d="M15 4l-8 8 8 8" /></svg></button>
+            <button class="tc-btn steer" data-ctl="right" aria-label="Steer right"><svg viewBox="0 0 24 24"><path d="M9 4l8 8-8 8" /></svg></button>
+          </div>
+          <div class="tc-right">
+            <button class="tc-btn nitro" data-ctl="nitro" aria-label="Nitro"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z" /></svg><span>NITRO</span></button>
+            <button class="tc-btn brake" data-ctl="brake" aria-label="Brake"><span>BRAKE</span></button>
+            <button class="tc-btn gas" data-ctl="gas" aria-label="Accelerate"><span>GAS</span></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAUSE -->
+      <section id="screen-pause" class="screen overlay">
+        <div class="panel">
+          <h2>PAUSED</h2>
+          <button class="btn primary" id="btn-resume">RESUME</button>
+          <button class="btn" id="btn-restart">RESTART</button>
+          <button class="btn" id="btn-pause-settings">SETTINGS</button>
+          <button class="btn ghost" id="btn-quit">QUIT TO MENU</button>
+        </div>
+      </section>
+
+      <!-- GAME OVER -->
+      <section id="screen-over" class="screen overlay">
+        <div class="panel wide">
+          <h2 id="over-title">WRECKED</h2>
+          <div class="over-score"><span id="over-score">0</span></div>
+          <div class="new-best hidden" id="over-best">NEW BEST!</div>
+          <div class="over-sub" id="over-sub">Best 0</div>
+          <div class="over-stats">
+            <div><label>DISTANCE</label><b id="over-dist">0</b></div>
+            <div><label>TOP SPEED</label><b id="over-speed">0</b></div>
+            <div><label>OVERTAKES</label><b id="over-overtakes">0</b></div>
+            <div><label>NEAR MISSES</label><b id="over-near">0</b></div>
+            <div><label>RIVALS</label><b id="over-rivals">0</b></div>
+            <div><label>BEST CHAIN</label><b id="over-chain">0</b></div>
+          </div>
+          <div class="over-coins"><i class="coin-ico"></i>+<span id="over-coins">0</span> <small id="over-coins-detail"></small></div>
+          <div class="over-buttons">
+            <button class="btn primary" id="btn-again">RACE AGAIN</button>
+            <button class="btn" id="btn-over-garage">GARAGE</button>
+            <button class="btn ghost" id="btn-over-menu">MENU</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="screen-settings" class="screen overlay">
+        <div class="panel settings">
+          <div class="panel-head">
+            <button class="icon-btn" id="btn-settings-back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+            <h2>SETTINGS</h2>
+            <div class="spacer"></div>
+          </div>
+          <div class="settings-body">
+            <h4>AUDIO</h4>
+            <label class="row">Master<input type="range" min="0" max="100" id="set-master" /></label>
+            <label class="row">Music<input type="range" min="0" max="100" id="set-music" /></label>
+            <label class="row">Effects<input type="range" min="0" max="100" id="set-sfx" /></label>
+            <label class="row toggle">Mute all<input type="checkbox" id="set-muted" /><i></i></label>
+            <h4>GRAPHICS</h4>
+            <div class="row">Quality
+              <div class="seg" id="set-quality">
+                <button data-v="auto">AUTO</button><button data-v="low">LOW</button><button data-v="medium">MED</button><button data-v="high">HIGH</button>
+              </div>
+            </div>
+            <div class="row">Time of day
+              <div class="seg" id="set-atmosphere">
+                <button data-v="sunset">SUNSET</button><button data-v="night">NIGHT</button><button data-v="day">DAY</button>
+              </div>
+            </div>
+            <label class="row toggle">Battery saver (30 FPS)<input type="checkbox" id="set-battery" /><i></i></label>
+            <label class="row toggle">Show FPS<input type="checkbox" id="set-fps" /><i></i></label>
+            <h4>GAMEPLAY</h4>
+            <label class="row toggle">Auto-accelerate<input type="checkbox" id="set-auto" /><i></i></label>
+            <label class="row toggle">Camera shake<input type="checkbox" id="set-shake" /><i></i></label>
+            <div class="row"><span>Progress</span><button class="btn small danger" id="btn-reset">RESET PROGRESS</button></div>
+            <div class="about">Street Rush · procedural graphics &amp; audio · progress is saved on this device only</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CONFIRM -->
+      <section id="screen-confirm" class="screen overlay">
+        <div class="panel">
+          <h2>ARE YOU SURE?</h2>
+          <p id="confirm-text">All coins, cars and best scores will be erased.</p>
+          <button class="btn danger" id="btn-confirm-yes">ERASE</button>
+          <button class="btn ghost" id="btn-confirm-no">CANCEL</button>
+        </div>
+      </section>
+
+      <!-- ROTATE PROMPT -->
+      <div id="rotate" class="rotate">
+        <div class="rotate-phone"><i></i></div>
+        <p>Rotate your phone to landscape<br /><small>for the full racing experience</small></p>
+        <button class="btn ghost small" id="btn-rotate-dismiss">PLAY IN PORTRAIT</button>
+      </div>
+
+      <div id="toast" class="toast"></div>
+    </div>
+
+    <noscript><p class="noscript">Street Rush needs JavaScript and WebGL.</p></noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

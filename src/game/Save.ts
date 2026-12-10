@@ -1,0 +1,176 @@
+import type { AtmosphereId } from '../world/Atmosphere';
+import type { QualityLevel } from '../core/Engine';
+
+export type GameMode = 'endless' | 'timeattack';
+
+export interface Settings {
+  master: number;
+  music: number;
+  sfx: number;
+  muted: boolean;
+  quality: 'auto' | QualityLevel;
+  autoThrottle: boolean;
+  shake: boolean;
+  showFps: boolean;
+  atmosphere: AtmosphereId;
+  battery: boolean;
+}
+
+export interface SaveData {
+  version: 1;
+  coins: number;
+  unlocked: string[];
+  selected: string;
+  mode: GameMode;
+  best: Record<GameMode, number>;
+  bestDistance: number;
+  totalRaces: number;
+  totalCoins: number;
+  settings: Settings;
+}
+
+const KEY = 'streetrush.save.v1';
+
+export const defaultSettings = (): Settings => ({
+  master: 0.8,
+  music: 0.55,
+  sfx: 0.85,
+  muted: false,
+  quality: 'auto',
+  autoThrottle: false,
+  shake: true,
+  showFps: false,
+  atmosphere: 'sunset',
+  battery: false,
+});
+
+export const defaultSave = (): SaveData => ({
+  version: 1,
+  coins: 0,
+  unlocked: ['vortex'],
+  selected: 'vortex',
+  mode: 'endless',
+  best: { endless: 0, timeattack: 0 },
+  bestDistance: 0,
+  totalRaces: 0,
+  totalCoins: 0,
+  settings: defaultSettings(),
+});
+
+/** Merge untrusted stored data onto defaults, keeping only valid fields. */
+export function sanitize(raw: unknown): SaveData {
+  const d = defaultSave();
+  if (!raw || typeof raw !== 'object') return d;
+  const r = raw as Partial<SaveData>;
+  const num = (v: unknown, fallback: number, min = 0, max = 1e12): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+  d.coins = Math.floor(num(r.coins, 0));
+  if (Array.isArray(r.unlocked)) d.unlocked = Array.from(new Set(['vortex', ...r.unlocked.filter((x) => typeof x === 'string')]));
+  if (typeof r.selected === 'string' && d.unlocked.includes(r.selected)) d.selected = r.selected;
+  if (r.mode === 'endless' || r.mode === 'timeattack') d.mode = r.mode;
+  if (r.best && typeof r.best === 'object') {
+    d.best.endless = Math.floor(num(r.best.endless, 0));
+    d.best.timeattack = Math.floor(num(r.best.timeattack, 0));
+  }
+  d.bestDistance = num(r.bestDistance, 0);
+  d.totalRaces = Math.floor(num(r.totalRaces, 0));
+  d.totalCoins = Math.floor(num(r.totalCoins, 0));
+  const s = r.settings as Partial<Settings> | undefined;
+  if (s && typeof s === 'object') {
+    d.settings.master = num(s.master, d.settings.master, 0, 1);
+    d.settings.music = num(s.music, d.settings.music, 0, 1);
+    d.settings.sfx = num(s.sfx, d.settings.sfx, 0, 1);
+    d.settings.muted = !!s.muted;
+    if (s.quality === 'auto' || s.quality === 'low' || s.quality === 'medium' || s.quality === 'high') d.settings.quality = s.quality;
+    d.settings.autoThrottle = !!s.autoThrottle;
+    d.settings.shake = s.shake !== false;
+    d.settings.showFps = !!s.showFps;
+    d.settings.battery = !!s.battery;
+    if (s.atmosphere === 'sunset' || s.atmosphere === 'night' || s.atmosphere === 'day') d.settings.atmosphere = s.atmosphere;
+  }
+  return d;
+}
+
+export interface StorageLike {
+  getItem(k: string): string | null;
+  setItem(k: string, v: string): void;
+  removeItem(k: string): void;
+}
+
+/** Persistent progress, resilient to unavailable/blocked localStorage (private mode). */
+export class Save {
+  data: SaveData;
+  private storage: StorageLike | null;
+
+  constructor(storage?: StorageLike | null) {
+    this.storage = storage === undefined ? Save.detectStorage() : storage;
+    let raw: unknown = null;
+    try {
+      const txt = this.storage?.getItem(KEY);
+      raw = txt ? JSON.parse(txt) : null;
+    } catch {
+      raw = null;
+    }
+    this.data = sanitize(raw);
+  }
+
+  private static detectStorage(): StorageLike | null {
+    try {
+      const s = window.localStorage;
+      const k = '__sr_test__';
+      s.setItem(k, '1');
+      s.removeItem(k);
+      return s;
+    } catch {
+      return null;
+    }
+  }
+
+  persist(): void {
+    try {
+      this.storage?.setItem(KEY, JSON.stringify(this.data));
+    } catch {
+      /* quota or private mode: keep playing without persistence */
+    }
+  }
+
+  isUnlocked(id: string): boolean {
+    return this.data.unlocked.includes(id);
+  }
+
+  /** Try to buy a car; returns true on success. */
+  unlock(id: string, price: number): boolean {
+    if (this.isUnlocked(id)) return true;
+    if (this.data.coins < price) return false;
+    this.data.coins -= price;
+    this.data.unlocked.push(id);
+    this.persist();
+    return true;
+  }
+
+  select(id: string): void {
+    if (!this.isUnlocked(id)) return;
+    this.data.selected = id;
+    this.persist();
+  }
+
+  /** Record a finished run; returns true if it is a new best. */
+  recordRun(mode: GameMode, score: number, coins: number, distance: number): boolean {
+    const d = this.data;
+    d.coins += coins;
+    d.totalCoins += coins;
+    d.totalRaces += 1;
+    d.bestDistance = Math.max(d.bestDistance, distance);
+    const isBest = score > d.best[mode];
+    if (isBest) d.best[mode] = Math.floor(score);
+    this.persist();
+    return isBest;
+  }
+
+  reset(): void {
+    const settings = this.data.settings;
+    this.data = defaultSave();
+    this.data.settings = settings;
+    this.persist();
+  }
+}

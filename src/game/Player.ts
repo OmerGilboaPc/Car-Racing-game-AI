@@ -1,0 +1,152 @@
+import { approach, clamp, damp } from '../core/math';
+import { ROAD_HALF } from '../world/Track';
+import type { CarPhysics } from './cars';
+
+export interface DriveInput {
+  steer: number;
+  gas: boolean;
+  brake: boolean;
+  nitro: boolean;
+}
+
+const GEARS = [0, 0.16, 0.31, 0.46, 0.62, 0.79];
+
+/** Arcade driving model in track space (s along the road, x lateral). */
+export class PlayerSim {
+  s = 0;
+  x = 0;
+  v = 0;
+  vx = 0;
+  steer = 0;
+  accel = 0;
+  nitro = 1;
+  nitroActive = false;
+  boostTimer = 0;
+  throttle = 0;
+  braking = false;
+  scrape = 0;
+  gear = 1;
+  rpm = 0.15;
+  shiftEvent = 0;
+  halfW = 1;
+  halfL = 2.25;
+  /** extra top-speed factor driven by game mode / difficulty */
+  speedScale = 1;
+  private canStartNitro = true;
+
+  constructor(public phys: CarPhysics) {}
+
+  reset(s: number, x = 0): void {
+    this.s = s;
+    this.x = x;
+    this.v = 0;
+    this.vx = 0;
+    this.steer = 0;
+    this.accel = 0;
+    this.nitro = 1;
+    this.nitroActive = false;
+    this.boostTimer = 0;
+    this.throttle = 0;
+    this.scrape = 0;
+    this.gear = 1;
+    this.rpm = 0.15;
+  }
+
+  get topSpeed(): number {
+    let top = this.phys.vmax * this.speedScale;
+    if (this.nitroActive) top *= 1.22;
+    if (this.boostTimer > 0) top *= 1.12;
+    return top;
+  }
+
+  get kmh(): number {
+    return this.v * 3.6;
+  }
+
+  get limitX(): number {
+    return ROAD_HALF - this.halfW - 0.12;
+  }
+
+  update(dt: number, inp: DriveInput, curvature: number, autoThrottle: boolean, controlsLocked = false): void {
+    const p = this.phys;
+    const gas = !controlsLocked && (inp.gas || inp.nitro || (autoThrottle && !inp.brake));
+    const brake = !controlsLocked && inp.brake;
+
+    // nitro: needs a small reserve to start, drains while held
+    const wantNitro = !controlsLocked && inp.nitro;
+    if (!wantNitro) this.canStartNitro = this.nitro > 0.06;
+    this.nitroActive = wantNitro && this.nitro > 0 && (this.nitroActive || this.canStartNitro);
+    if (this.nitroActive) this.nitro = Math.max(0, this.nitro - dt / p.nitroSeconds);
+    if (this.nitro <= 0) {
+      this.nitroActive = false;
+      this.canStartNitro = false;
+    }
+    if (this.boostTimer > 0) this.boostTimer -= dt;
+
+    const top = this.topSpeed;
+    let a: number;
+    if (brake) {
+      a = this.v > 0.5 ? -p.brake : -this.v / Math.max(dt, 1e-3);
+    } else if (gas) {
+      const r = this.v / top;
+      a = r < 1 ? p.accel * Math.max(0.06, 1 - Math.pow(r, 2.2)) : -(this.v - top) * 0.9;
+      if (this.nitroActive) a += 11 * Math.max(0, 1 - Math.pow(this.v / top, 4));
+    } else {
+      a = -(1.6 + 0.00042 * this.v * this.v);
+      if (this.v > top) a -= (this.v - top) * 0.9;
+    }
+    if (this.boostTimer > 0 && !brake) a += 8;
+    // scraping the barrier slows you down
+    a -= this.scrape * this.v * 0.9;
+    this.accel = a;
+    this.v = Math.max(0, this.v + a * dt);
+    this.throttle = damp(this.throttle, gas ? 1 : 0, 10, dt);
+    this.braking = brake && this.v > 1;
+
+    // steering -> lateral velocity
+    const target = controlsLocked ? 0 : clamp(inp.steer, -1, 1);
+    const reversing = target !== 0 && Math.sign(target) !== Math.sign(this.steer);
+    const rate = target === 0 ? 7 : reversing ? 10 : 4.8;
+    this.steer = approach(this.steer, target, rate * dt);
+    const v = this.v;
+    const latBase = v < 28 ? v * 0.38 : 10.6 + (v - 28) * 0.075;
+    const vxTarget = this.steer * latBase * p.latMax;
+    this.vx = damp(this.vx, vxTarget, p.grip, dt);
+    // gentle outward drift in curves
+    const drift = -curvature * v * v * 0.012;
+    this.x += (this.vx + drift) * dt;
+
+    const lim = this.limitX;
+    this.scrape = 0;
+    if (Math.abs(this.x) > lim) {
+      const side = Math.sign(this.x);
+      this.x = side * lim;
+      if (this.vx * side > 0) this.vx = -this.vx * 0.3;
+      this.scrape = clamp(v / 40, 0.2, 1);
+    }
+
+    this.s += v * dt;
+
+    // gearbox for audio / HUD
+    const ratio = v / (p.vmax * this.speedScale);
+    let g = 1;
+    for (let i = 1; i < GEARS.length; i++) if (ratio > GEARS[i] + (i < this.gear ? -0.03 : 0.0)) g = i + 1;
+    if (g > this.gear) this.shiftEvent = 1;
+    this.gear = g;
+    const lo = GEARS[g - 1];
+    const hi = g < GEARS.length ? GEARS[g] : 1.25;
+    const t = clamp((ratio - lo) / (hi - lo), 0, 1);
+    const target01 = v < 1 ? 0.14 + this.throttle * 0.18 : 0.3 + 0.7 * t;
+    this.rpm = damp(this.rpm, target01, 12, dt);
+    this.shiftEvent = Math.max(0, this.shiftEvent - dt * 4);
+  }
+
+  addNitro(amount: number): void {
+    this.nitro = Math.min(1, this.nitro + amount);
+  }
+
+  /** Visual heading offset relative to the road (radians, + = right). */
+  get yawOffset(): number {
+    return Math.atan2(this.vx, Math.max(this.v, 6)) * 0.85;
+  }
+}
