@@ -50,6 +50,8 @@ export interface PickupEvent {
 }
 
 const NITRO_CAP = 4;
+/** gates are drawn once within this distance ahead */
+const GATE_VIEW = 1500;
 const BOOST_CAP = 4;
 
 /** Nitro canisters, boost pads and time-attack checkpoint gates. */
@@ -73,6 +75,9 @@ export class Pickups {
   private p = new Vector3();
   private sc = new Vector3(1, 1, 1);
   private time = 0;
+  /** last known player distance: gates far ahead are not placed (the track
+   * only keeps a ~4 km window, so querying 5 km ahead would overwrite it) */
+  private playerS = 0;
   /** share of spawns that are nitro canisters (the rest are boost pads) */
   nitroShare = 0.42;
 
@@ -179,6 +184,7 @@ export class Pickups {
     this.rng.seed(seed);
     for (const list of [this.nitros, this.boosts]) for (const it of list) it.active = false;
     this.nextS = startS + 120;
+    this.playerS = startS;
     this.gateS[0] = this.gateS[1] = -1;
     for (const g of this.gates) g.visible = false;
   }
@@ -210,6 +216,7 @@ export class Pickups {
   update(dt: number, playerS: number, playerX: number, halfW: number, spawning: boolean): void {
     this.time += dt;
     this.events.length = 0;
+    this.playerS = playerS;
     if (spawning) {
       let guard = 0;
       while (this.nextS < playerS + 520 && guard++ < 4) {
@@ -276,8 +283,9 @@ export class Pickups {
     for (let k = 0; k < 2; k++) {
       const gate = this.gates[k];
       const s = this.gateS[k];
-      gate.visible = s >= 0;
-      if (s >= 0) {
+      const near = s >= 0 && s - this.playerS < GATE_VIEW && s - this.playerS > -300;
+      gate.visible = near;
+      if (near) {
         this.place(s, 0, 0, 0, 1);
         gate.position.copy(this.p);
         gate.quaternion.copy(this.q);

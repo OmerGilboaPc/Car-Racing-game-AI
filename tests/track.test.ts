@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Biome, Frame, LANES, ROAD_HALF, SEG, Track, laneX } from '../src/world/Track';
+import { Biome, Frame, LANES, ROAD_HALF, SEG, TRACKS, Track, laneX } from '../src/world/Track';
 
 describe('procedural track', () => {
   it('lanes fit on the road', () => {
@@ -73,5 +73,40 @@ describe('procedural track', () => {
     expect(t.firstValidS).toBe(0);
     t.frameAt(SEG * 10, f);
     expect(Number.isFinite(f.x)).toBe(true);
+  });
+
+  it('every track profile stays drivable and has its own character', () => {
+    const F = new Frame();
+    const stats = new Map<string, { curv: number; downtown: number; bridge: number }>();
+    for (const p of TRACKS) {
+      const t = new Track(7, p);
+      let curv = 0;
+      let downtown = 0;
+      let bridge = 0;
+      let prevY = t.frameAt(0, F).y;
+      for (let s = 0; s < 3800; s += SEG) {
+        t.frameAt(s, F);
+        expect(Math.abs(F.yaw)).toBeLessThan(0.75); // never turns back on itself
+        expect(Math.abs(F.y - prevY)).toBeLessThan(0.2); // no steps in elevation
+        prevY = F.y;
+        curv += Math.abs(F.curv);
+        if (F.biome === Biome.Downtown) downtown++;
+        if (F.biome === Biome.Bridge) bridge++;
+      }
+      stats.set(p.id, { curv, downtown, bridge });
+    }
+    expect(stats.get('downtown')!.downtown).toBeGreaterThan(stats.get('coast')!.downtown);
+    expect(stats.get('harbor')!.bridge).toBeGreaterThan(stats.get('coast')!.bridge);
+    expect(stats.get('dawn')!.curv).toBeGreaterThan(stats.get('harbor')!.curv);
+  });
+
+  it('keeps the start of the road valid while querying up to its window ahead', () => {
+    const t = new Track(3);
+    const F = new Frame();
+    const a = t.frameAt(60, new Frame());
+    t.frameAt(60 + 1500, F);
+    const b = t.frameAt(60, new Frame());
+    expect(b.x).toBeCloseTo(a.x, 6);
+    expect(b.z).toBeCloseTo(a.z, 6);
   });
 });

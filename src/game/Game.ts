@@ -10,15 +10,15 @@ import { CAR_DESIGNS } from '../vehicles/designs';
 import type { AtmosphereId } from '../world/Atmosphere';
 import { Environment } from '../world/Environment';
 import { detailTexture, noiseTexture, roadTexture } from '../world/textures';
-import { Frame, Track, laneX } from '../world/Track';
+import { Frame, Track, laneX, trackById, type TrackId } from '../world/Track';
 import { World } from '../world/World';
 import { CameraRig, type CameraTarget } from './CameraRig';
-import { carById, carPhysics } from './cars';
+import { carById, carPhysics, type CarPhysics } from './cars';
 import { PickupKind, Pickups } from './Pickups';
 import { PlayerSim } from './Player';
 import { PlayerCar } from './PlayerCar';
 import { Racers, type Racer, type RacerContext } from './Racers';
-import { KNOCKOUT_GATE, RACE_DISTANCE, RACER_COUNT, Run, isRaceMode, type RunResult } from './Run';
+import { KNOCKOUT_GATE, RACE_SETUP, Run, isRaceMode, type RunResult } from './Run';
 import type { GameMode, Save } from './Save';
 import { Traffic, type TrafficParams } from './Traffic';
 
@@ -33,6 +33,8 @@ export interface StandingRow {
   me: boolean;
   out: boolean;
   done: boolean;
+  /** 0..1 progress along the race (race / duel) or to the next gate (knockout) */
+  f: number;
 }
 
 export interface Hud {
@@ -117,7 +119,7 @@ export class Game {
   private env: Environment;
   private traffic: Traffic;
   private racers: Racers;
-  private raceCtx: RacerContext = { traffic: [], playerS: 0, playerX: 0, playerV: 0, playerVmax: 70, go: false, finishS: Infinity, difficulty: 0 };
+  private raceCtx: RacerContext = { traffic: [], playerS: 0, playerX: 0, playerV: 0, playerVmax: 70, go: false, finishS: Infinity, difficulty: 0, pace: 1 };
   private finishS = Infinity;
   /** knockout: gates passed by the player / each racer */
   private koPlayer = 0;
@@ -183,7 +185,7 @@ export class Game {
     this.engine.setQuality(q);
     const scene = this.engine.scene;
 
-    this.track = new Track(this.seed);
+    this.track = new Track(this.seed, trackById(save.data.track));
     this.roadTex = roadTexture(q.anisotropy);
     this.detailTex = detailTexture();
     this.world = new World(this.track, { road: this.roadTex, detail: this.detailTex }, { drawDistance: q.drawDistance, quality: q.level, anisotropy: q.anisotropy, seed: this.seed });
@@ -213,9 +215,9 @@ export class Game {
 
     this.carId = save.data.selected;
     this.previewId = this.carId;
-    this.sim = new PlayerSim(carPhysics(carById(this.carId)));
+    this.sim = new PlayerSim(this.physicsFor(this.carId));
     this.mode = save.data.mode;
-    this.setAtmosphere(settings.atmosphere);
+    this.applyAtmosphere();
     this.useModel(this.carId);
     this.prepareStart();
     this.engine.onResize(() => {
@@ -252,12 +254,35 @@ export class Game {
     this.modelFor(id);
   }
 
+  /** Time of day: the setting, or the current track's own when set to auto. */
+  applyAtmosphere(): void {
+    const a = this.save.data.settings.atmosphere;
+    this.setAtmosphere(a === 'auto' ? this.track.profile.atmosphere : a);
+  }
+
+  get trackId(): TrackId {
+    return this.track.profile.id;
+  }
+
+  /** Switch track: rebuilds the road and scenery around the start line. */
+  setTrack(id: TrackId): void {
+    if (id === this.track.profile.id) return;
+    this.track.profile = trackById(id);
+    this.applyAtmosphere();
+    if (this.state === 'menu' || this.state === 'garage' || this.fresh) {
+      this.prepareStart();
+      if (this.state === 'menu') this.rig.setMode('menu', true);
+    } else this.fresh = false;
+  }
+
   setAtmosphere(id: AtmosphereId): void {
     this.env.setPreset(id, QUALITY[this.quality].drawDistance);
     const p = this.env.preset;
     this.world.setLighting(p.lampGlow, p.windowGlow);
     this.car.headlights = p.headlights;
     this.speedLines.setColor(new Color(0.75, 0.9, 1.0));
+    const glow: Record<AtmosphereId, number> = { night: 0.95, sunset: 0.6, dawn: 0.55, day: 0.35 };
+    this.engine.setBloom(glow[id]);
     this.dirtyRender = true;
   }
 
@@ -361,8 +386,18 @@ export class Game {
 
   selectCar(id: string): void {
     this.carId = id;
-    this.sim.phys = carPhysics(carById(id));
+    this.sim.phys = this.physicsFor(id);
     this.preview(id);
+  }
+
+  /** The player's physics: the car's base stats plus its garage upgrades. */
+  private physicsFor(id: string): CarPhysics {
+    return carPhysics(carById(id), this.save.upgradesOf(id));
+  }
+
+  /** Re-read upgrades after a garage purchase. */
+  refreshCar(): void {
+    this.sim.phys = this.physicsFor(this.carId);
   }
 
   startRace(mode: GameMode): void {
@@ -370,7 +405,7 @@ export class Game {
     if (!this.fresh) this.prepareStart();
     if (this.previewId !== this.carId) this.preview(this.carId);
     this.fresh = false;
-    this.sim.phys = carPhysics(carById(this.carId));
+    this.sim.phys = this.physicsFor(this.carId);
     this.audio.setEngineType(carById(this.carId).engine);
     this.useModel(this.carId);
     this.sim.reset(this.startS, laneX(START_LANE));
@@ -389,18 +424,20 @@ export class Game {
     this.draftPopupT = 0;
     this.contactT = 0;
     if (race) {
-      this.racers.start(this.seed, RACER_COUNT, this.startS, START_LANE);
+      const setup = RACE_SETUP[mode];
+      this.racers.start(this.seed, setup.racers, this.startS, START_LANE, mode === 'duel');
+      this.raceCtx.pace = setup.pace;
       this.traffic.obstacles = this.racers.list;
       this.koRacer = this.racers.list.map(() => 0);
       this.racerAhead = this.racers.list.map(() => true);
       this.racerPassT = this.racers.list.map(() => -99);
-      if (mode === 'race') this.finishS = this.startS + RACE_DISTANCE;
+      if (setup.distance < Infinity) this.finishS = this.startS + setup.distance;
     }
     const params = this.run.trafficParams(QUALITY[this.quality].trafficCap);
     this.traffic.populate(this.startS, this.sim.x, params, race ? 160 : 90, 520);
     this.pickups.reset(this.seed, this.startS);
     if (mode === 'timeattack') this.pickups.setGate(0, this.run.nextCheckpoint);
-    if (mode === 'race') this.pickups.setGate(0, this.finishS);
+    if (mode === 'race' || mode === 'duel') this.pickups.setGate(0, this.finishS);
     if (mode === 'knockout') this.pickups.setGate(0, this.startS + KNOCKOUT_GATE);
     this.rivalNextS = this.startS + 900;
     this.rivalBeaten = false;
@@ -673,6 +710,10 @@ export class Game {
 
   // ------------------------------------------------------------------ race modes
 
+  private get stockVmax(): number {
+    return carById(this.carId).topSpeed / 3.6;
+  }
+
   private updateRacers(dt: number, go: boolean): void {
     if (!this.racers.active) return;
     const sim = this.sim;
@@ -681,7 +722,8 @@ export class Game {
     c.playerS = sim.s;
     c.playerX = sim.x;
     c.playerV = sim.v;
-    c.playerVmax = sim.phys.vmax;
+    // AI pace keys off the car's stock top speed, so garage upgrades are a real edge
+    c.playerVmax = this.stockVmax;
     c.go = go;
     c.finishS = this.finishS;
     c.difficulty = this.run ? this.run.difficulty : 0.3;
@@ -758,7 +800,7 @@ export class Game {
 
   private checkRaceEnd(): void {
     const run = this.run!;
-    if (run.mode !== 'race' || this.sim.s < this.finishS) return;
+    if (this.sim.s < this.finishS) return;
     this.playerFinishT = this.racers.clock;
     const pos = this.racers.standings(this.sim.s, this.playerFinishT, this.standingsTmp);
     run.place = pos;
@@ -936,6 +978,10 @@ export class Game {
   private endRun(): void {
     const run = this.run!;
     const result = run.result(this.finishReason);
+    if (this.racers.active) {
+      this.racers.standings(this.sim.s, this.playerFinishT, this.standingsTmp);
+      result.order = this.standingsTmp.map((r) => ({ name: r.name, color: r.color, me: r.me, out: r.out }));
+    }
     const earned = result.coins;
     const best = this.save.recordRun(run.mode, result.score, earned, result.distance, result.place);
     this.audio.setEngineRunning(false);
@@ -1031,15 +1077,17 @@ export class Game {
       h.standings.length = rows.length;
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
-        const row = (h.standings[i] ??= { name: '', color: '', gap: 0, me: false, out: false, done: false });
+        const row = (h.standings[i] ??= { name: '', color: '', gap: 0, me: false, out: false, done: false, f: 0 });
         row.name = r.name;
         row.color = r.color;
         row.gap = r.done || r.me ? 0 : r.s - sim.s;
         row.me = r.me;
         row.out = r.out;
         row.done = r.done;
+        const pos = r.done ? Infinity : r.me ? sim.s : r.s;
+        row.f = run.mode === 'knockout' ? 0 : clamp((pos - this.startS) / (this.finishS - this.startS), 0, 1);
       }
-      if (run.mode === 'race') {
+      if (run.mode !== 'knockout') {
         h.togo = Math.max(0, this.finishS - sim.s);
         h.danger = false;
       } else {

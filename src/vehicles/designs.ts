@@ -291,6 +291,81 @@ export const CAR_DESIGNS: Record<string, VehicleDesign> = {
   },
 };
 
+// ------------------------------------------------------------------ derived player cars
+
+interface DeriveOpts {
+  /** length / width / body height scale */
+  len?: number;
+  wid?: number;
+  hgt?: number;
+  /** cabin height scale and fore/aft shift (m) */
+  cab?: number;
+  cabZ?: number;
+}
+
+/** Build a new design by re-proportioning an existing body and restyling it. */
+function derive(base: VehicleDesign, o: DeriveOpts, style: Partial<VehicleDesign>): VehicleDesign {
+  const len = o.len ?? 1;
+  const wid = o.wid ?? 1;
+  const hgt = o.hgt ?? 1;
+  const cab = o.cab ?? 1;
+  const cabZ = o.cabZ ?? 0;
+  const d: VehicleDesign = {
+    ...base,
+    body: base.body.map((b) => ({ z: b.z * len, w: b.w * wid, yb: b.yb, yt: b.yb + (b.yt - b.yb) * hgt })),
+    cabin: base.cabin.map((c) => ({ z: c.z * len + cabZ, h: c.h * cab })),
+    cabinBase: base.cabinBase * wid,
+    cabinRoof: base.cabinRoof * wid,
+    wheel: { ...base.wheel, front: base.wheel.front * len, rear: base.wheel.rear * len, track: base.wheel.track * wid },
+    ...style,
+  };
+  if (style.wheel) d.wheel = { ...d.wheel, ...style.wheel, front: d.wheel.front, rear: d.wheel.rear, track: d.wheel.track };
+  return d;
+}
+
+const B = CAR_DESIGNS;
+CAR_DESIGNS.raider = derive(B.kaze, { len: 0.96, hgt: 1.14, cab: 1.12, wid: 1.02 }, {
+  wheel: { ...B.kaze.wheel, r: 0.37, rim: 'mesh', rimColor: '#f2f2f2', caliper: '#1468ff' },
+  paint: '#f2f1ea',
+  accent: '#1468ff',
+  stripes: 'twin',
+  spoiler: 'wing',
+  scoop: true,
+  flares: 0.1,
+  head: 'round',
+});
+CAR_DESIGNS.stallion = derive(B.thunder, { len: 1.07, hgt: 0.93, cab: 0.88, cabZ: -0.25 }, {
+  wheel: { ...B.thunder.wheel, rim: 'spoke5', rimColor: '#d6b25e', caliper: '#1a1a1a' },
+  paint: '#0e5a39',
+  accent: '#e9d8a6',
+  stripes: 'single',
+  spoiler: 'lip',
+  head: 'round',
+  tail: 'quad',
+  metalness: 0.65,
+  roughness: 0.28,
+});
+CAR_DESIGNS.volt = derive(B.aero, { len: 1.04, hgt: 0.9, cab: 0.86, wid: 1.03 }, {
+  wheel: { ...B.aero.wheel, rim: 'turbine', rimColor: '#f4f4f4', caliper: '#ffe14d' },
+  paint: '#1c1f6e',
+  accent: '#ffe14d',
+  roof: '#0b0b10',
+  spoiler: 'wing',
+  sideIntake: true,
+  splitter: true,
+});
+CAR_DESIGNS.apex = derive(B.phantom, { len: 1.1, hgt: 0.84, wid: 1.04, cab: 0.8, cabZ: 0.15 }, {
+  wheel: { ...B.phantom.wheel, rim: 'mesh', rimColor: '#121214', caliper: '#ff2f2f' },
+  paint: '#f3f3f3',
+  accent: '#ff2a2a',
+  roof: '#111111',
+  stripes: 'twin',
+  spoiler: 'gtwing',
+  flares: 0.06,
+  metalness: 0.4,
+  roughness: 0.24,
+});
+
 // ------------------------------------------------------------------ traffic
 
 export const TRAFFIC_DESIGNS: Record<string, VehicleDesign> = {

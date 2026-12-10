@@ -9,10 +9,12 @@ import type { Obstacle, TrafficCar } from './Traffic';
 /** Fictional rival drivers. Colours double as their HUD / marker colours. */
 export const RACER_PROFILES = [
   { name: 'BLAZE', design: 'spectre', paint: '#ff6a1a', accent: '#151515', skill: 1.0 },
-  { name: 'NOVA', design: 'aero', paint: '#2fd6ff', accent: '#f4f4f4', skill: 0.985 },
-  { name: 'RONIN', design: 'phantom', paint: '#b46bff', accent: '#151515', skill: 0.97 },
-  { name: 'VIPER', design: 'thunder', paint: '#7cff4f', accent: '#151515', skill: 0.955 },
-  { name: 'KITE', design: 'kaze', paint: '#ffd21f', accent: '#202020', skill: 0.94 },
+  { name: 'NOVA', design: 'volt', paint: '#2fd6ff', accent: '#f4f4f4', skill: 0.985 },
+  { name: 'RONIN', design: 'phantom', paint: '#b46bff', accent: '#151515', skill: 0.975 },
+  { name: 'VIPER', design: 'raider', paint: '#7cff4f', accent: '#151515', skill: 0.965 },
+  { name: 'KITE', design: 'kaze', paint: '#ffd21f', accent: '#202020', skill: 0.955 },
+  { name: 'MAKO', design: 'apex', paint: '#2f6bff', accent: '#f4f4f4', skill: 0.99 },
+  { name: 'JUNO', design: 'stallion', paint: '#ff3b6b', accent: '#f0e0b0', skill: 0.945 },
 ] as const;
 
 export const PLAYER_NAME = 'YOU';
@@ -70,6 +72,8 @@ export interface RacerContext {
   finishS: number;
   /** 0..1, how hard the field pushes */
   difficulty: number;
+  /** base pace of the field relative to the player's car (1 = same top speed) */
+  pace: number;
 }
 
 /** Ahead-of-us obstacle seen by a racer. */
@@ -118,11 +122,25 @@ export class Racers {
   }
 
   /** Line up `count` opponents on a grid ahead of the player. */
-  start(seed: number, count: number, startS: number, playerLane: number): void {
+  start(seed: number, count: number, startS: number, playerLane: number, duel = false): void {
     this.rng.seed(seed);
     this.list.length = 0;
     this.active = count > 0;
     for (const m of this.models) m.root.visible = false;
+    if (duel) {
+      // one of the top drivers, side by side with the player
+      const k = this.rng.pick([0, 5, 1]);
+      const prof = RACER_PROFILES[k];
+      const r = new Racer(k, prof.name, prof.paint, Math.min(1.02, prof.skill + 0.02), this.models[k]);
+      const lane = playerLane < 3 ? playerLane + 1 : playerLane - 1;
+      r.s = startS;
+      r.lane = r.targetLane = lane;
+      r.x = laneX(lane);
+      r.reaction = this.rng.range(0.1, 0.3);
+      r.model.root.visible = true;
+      this.list.push(r);
+      return;
+    }
     // grid: two cars per row, player at the back
     const slots: Array<[number, number]> = [];
     const otherLanes = [0, 1, 2, 3].filter((l) => l !== playerLane);
@@ -133,7 +151,7 @@ export class Racers {
     for (let i = 0; i < count && i < this.models.length; i++) {
       const prof = RACER_PROFILES[i];
       const r = new Racer(i, prof.name, prof.paint, prof.skill, this.models[i]);
-      const [s, lane] = slots[count - 1 - i]; // strongest drivers start furthest back
+      const [s, lane] = slots[count - 1 - i]; // the strongest drivers start at the front
       r.s = s;
       r.lane = r.targetLane = lane;
       r.x = laneX(lane);
@@ -210,7 +228,7 @@ export class Racers {
     const pv = ctx.playerVmax;
     for (const r of this.list) {
       // the field scales with the player's car so every car can win a race
-      r.vmax = pv * (0.9 + 0.08 * ctx.difficulty) * (0.97 + (r.skill - 0.94) * 0.9);
+      r.vmax = pv * ctx.pace * (1 + 0.03 * ctx.difficulty) * (0.965 + (r.skill - 0.94) * 1.1);
       r.accel = 9 + 6 * r.skill;
       if (!ctx.go) {
         r.v = 0;
@@ -234,7 +252,7 @@ export class Racers {
       const gap = r.s - ctx.playerS;
       if (!r.finished) {
         if (gap > 40) target *= 1 - clamp((gap - 40) / 500, 0, 0.09);
-        else if (gap < -40) target *= 1 + clamp((-gap - 40) / 450, 0, 0.1);
+        else if (gap < -40) target *= 1 + clamp((-gap - 40) / 450, 0, 0.07);
       } else target = Math.min(target, r.vmax * 0.6);
 
       const lead = this.leadFor(r, r.x, ctx);
@@ -248,6 +266,10 @@ export class Racers {
       if (r.nitroT > 0) {
         r.nitroT -= dt;
         target *= 1.13;
+      } else if (r.nitro > 0.25 && !r.finished && ctx.finishS - r.s < 700 && ctx.finishS - r.s > 0) {
+        // save some nitro for the final sprint
+        r.nitroT = 2.6;
+        r.nitro = 0;
       } else if (r.nitro > 0.6 && lead.gap > 90 && !r.finished && r.v > r.vmax * 0.8 && this.rng.chance(dt * (Math.abs(gap) < 60 ? 0.5 : 0.12))) {
         r.nitroT = 2.2;
         r.nitro -= 0.6;
