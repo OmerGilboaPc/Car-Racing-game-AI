@@ -2,7 +2,6 @@ import type { CarSpec } from '../game/cars';
 
 export type EngineType = CarSpec['engine'];
 export type Sfx =
-  | 'coin'
   | 'nitro'
   | 'crash'
   | 'hit'
@@ -84,6 +83,8 @@ export class AudioEngine {
     windFilter: BiquadFilterNode;
     nitro: GainNode;
     scrape: GainNode;
+    squeal: GainNode;
+    squealFilter: BiquadFilterNode;
   } | null = null;
   private engineOn = false;
   private musicOn = false;
@@ -159,9 +160,11 @@ export class AudioEngine {
     windFilter: BiquadFilterNode;
     nitro: GainNode;
     scrape: GainNode;
+    squeal: GainNode;
+    squealFilter: BiquadFilterNode;
   } | null = null;
 
-  /** Noise-based loops (intake roar, wind, nitro hiss, scrape) – built once. */
+  /** Noise-based loops (intake roar, wind, nitro hiss, scrape, tyre squeal) – built once. */
   private buildLoops(): void {
     const ctx = this.ctx!;
     const loop = (rate: number, type: BiquadFilterType, freq: number, q: number): [GainNode, BiquadFilterNode] => {
@@ -181,7 +184,9 @@ export class AudioEngine {
     const [wind, windFilter] = loop(0.7, 'lowpass', 600, 0.7);
     const [nitro] = loop(1.3, 'bandpass', 2600, 0.6);
     const [scrape] = loop(0.9, 'bandpass', 3400, 3);
-    this.loops = { intake, intakeFilter, wind, windFilter, nitro, scrape };
+    // a very narrow band of noise reads as the tonal howl of a sliding tyre
+    const [squeal, squealFilter] = loop(1, 'bandpass', 1750, 9);
+    this.loops = { intake, intakeFilter, wind, windFilter, nitro, scrape, squeal, squealFilter };
   }
 
   private buildEngine(): void {
@@ -266,12 +271,12 @@ export class AudioEngine {
     this.engineOn = on;
     if (!on && this.eng && this.ctx) {
       const t = this.ctx.currentTime;
-      for (const g of [this.eng.out, this.eng.intake, this.eng.wind, this.eng.nitro, this.eng.scrape]) g.gain.setTargetAtTime(0, t, 0.08);
+      for (const g of [this.eng.out, this.eng.intake, this.eng.wind, this.eng.nitro, this.eng.scrape, this.eng.squeal]) g.gain.setTargetAtTime(0, t, 0.08);
     }
   }
 
   /** Per-frame engine update (cheap: only AudioParam ramps). */
-  updateEngine(rpm: number, throttle: number, speed01: number, nitro: boolean, scrape: number, shift: number): void {
+  updateEngine(rpm: number, throttle: number, speed01: number, nitro: boolean, scrape: number, shift: number, skid = 0): void {
     const e = this.eng;
     const ctx = this.ctx;
     if (!e || !ctx || !this.engineOn) return;
@@ -294,6 +299,10 @@ export class AudioEngine {
     e.windFilter.frequency.setTargetAtTime(400 + speed01 * 1800, t, 0.1);
     e.nitro.gain.setTargetAtTime(nitro ? 0.22 : 0, t, nitro ? 0.03 : 0.12);
     e.scrape.gain.setTargetAtTime(scrape > 0 ? 0.25 * scrape : 0, t, 0.03);
+    const sq = skid > 0.35 ? Math.min(1, (skid - 0.35) / 0.5) : 0;
+    e.squeal.gain.setTargetAtTime(sq * 0.5, t, sq > 0 ? 0.05 : 0.09);
+    // slight pitch wander so the squeal doesn't sound like a steady whistle
+    e.squealFilter.frequency.setTargetAtTime(1500 + sq * 380 + Math.sin(t * 23) * 90 + Math.sin(t * 61) * 40, t, 0.03);
     if (shift > 0.95 && t - this.lastShift > 0.25 && !v.electric) {
       this.lastShift = t;
       this.play('shift');
@@ -342,10 +351,6 @@ export class AudioEngine {
     if (!ctx || ctx.state !== 'running') return;
     const t = ctx.currentTime + 0.005;
     switch (name) {
-      case 'coin':
-        this.tone('square', 1318, 1318, t, 0.06, 0.07);
-        this.tone('square', 1976, 1976, t + 0.06, 0.16, 0.07);
-        break;
       case 'pickup':
         this.tone('sawtooth', 440, 1760, t, 0.25, 0.08);
         this.tone('sine', 880, 2640, t + 0.05, 0.3, 0.08);

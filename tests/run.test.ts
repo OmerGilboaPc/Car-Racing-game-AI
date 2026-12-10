@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHAIN_WINDOW, CHECKPOINT_SPACING, MAX_HEARTS, Run, START_TIME } from '../src/game/Run';
+import { CHAIN_WINDOW, CHECKPOINT_SPACING, MAX_HEARTS, RIVAL_COINS, Run, SCORE_PER_COIN, START_TIME } from '../src/game/Run';
 
 describe('run scoring', () => {
   it('scores distance and builds a decaying combo chain', () => {
@@ -71,12 +71,15 @@ describe('run scoring', () => {
     expect(hard.maxV).toBeGreaterThan(easy.maxV);
   });
 
-  it('awards bonus coins from score', () => {
+  it('pays garage coins from score and beaten rivals', () => {
     const r = new Run('endless', 0);
     r.tick(1, 4600, 100);
-    r.onCoin();
+    r.onRival();
+    r.onOvertake();
     const res = r.result('wrecked');
-    expect(res.coins).toBe(1);
-    expect(res.bonusCoins).toBe(Math.floor(res.score / 1500));
+    expect(res.scoreCoins).toBe(Math.floor(res.score / SCORE_PER_COIN));
+    expect(res.rivalCoins).toBe(RIVAL_COINS);
+    expect(res.coins).toBe(res.scoreCoins + res.rivalCoins);
+    expect(res.coins).toBeGreaterThan(0);
   });
 });

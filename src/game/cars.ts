@@ -31,6 +31,12 @@ export interface CarPhysics {
   latMax: number; // multiplier on lateral speed
   nitroSeconds: number;
   brake: number;
+  /** how quickly the car's heading follows the steering (1/s) */
+  turnIn: number;
+  /** maximum yaw rate (rad/s) */
+  yawRateMax: number;
+  /** visual tail-out angle when cornering hard at speed (rad) */
+  drift: number;
 }
 
 export function carPhysics(c: CarSpec): CarPhysics {
@@ -41,5 +47,8 @@ export function carPhysics(c: CarSpec): CarPhysics {
     latMax: 0.78 + 0.5 * c.handling,
     nitroSeconds: 3 + 4 * c.nitro,
     brake: 22 + 6 * c.handling,
+    turnIn: 7 + 6 * c.handling,
+    yawRateMax: 1.8 + 1.4 * c.handling,
+    drift: 0.05 + 0.06 * (1 - c.handling),
   };
 }

@@ -32,7 +32,6 @@ export interface Hud {
   mult: number;
   chain: number;
   chainT: number;
-  coins: number;
   nitro: number;
   nitroActive: boolean;
   hearts: number;
@@ -52,7 +51,6 @@ export interface GameHooks {
   countdown(n: number): void;
   gameOver(r: RunResult, best: boolean, earned: number): void;
   damage(strength: number): void;
-  coin(): void;
 }
 
 const TRAFFIC_CAP = 26;
@@ -75,7 +73,6 @@ export class Game {
     mult: 1,
     chain: 0,
     chainT: 0,
-    coins: 0,
     nitro: 1,
     nitroActive: false,
     hearts: 3,
@@ -115,7 +112,7 @@ export class Game {
   private slowmo = 0;
   private spinV = 0;
   private F = new Frame();
-  private camTarget: CameraTarget = { pos: new Vector3(), yaw: 0, roadYaw: 0, vx: 0, speed: 0, nitro: false, boost: false };
+  private camTarget: CameraTarget = { pos: new Vector3(), yaw: 0, roadYaw: 0, vx: 0, speed: 0, nitro: false, boost: false, steer: 0 };
   private menuSpawnT = 0;
   private rivalNextS = 0;
   private rivalBeaten = false;
@@ -430,6 +427,9 @@ export class Game {
     const sim = this.sim;
     sim.v = 0;
     sim.vx = 0;
+    sim.heading = 0;
+    sim.slip = 0;
+    sim.skid = 0;
     sim.steer = damp(sim.steer, this.state === 'garage' ? Math.sin(this.time * 0.6) * 0.6 : 0.35, 2, dt);
     sim.braking = false;
     sim.throttle = 0;
@@ -539,12 +539,7 @@ export class Game {
     // pickups
     this.pickups.update(h, sim.s, sim.x, sim.halfW, true);
     for (const e of this.pickups.events) {
-      if (e.kind === PickupKind.Coin) {
-        run.onCoin();
-        this.audio.play('coin');
-        this.hooks.coin();
-        this.car.sparkle(e.x, e.y, e.z, 2.2, 1.6, 0.4, sim.v);
-      } else if (e.kind === PickupKind.Nitro) {
+      if (e.kind === PickupKind.Nitro) {
         sim.addNitro(0.4);
         this.audio.play('pickup');
         this.hooks.popup('NITRO +40%', 'nitro');
@@ -618,6 +613,7 @@ export class Game {
       // side swipe (or being tapped from behind): push apart, scrape speed, lose combo
       sim.x -= sideX * (overlapX + 0.05);
       sim.vx = -sideX * Math.max(4, Math.abs(sim.vx) * 0.6);
+      sim.heading = -sideX * 0.1;
       sim.v *= 0.88;
       this.traffic.knock(car, 0, sideX * 3.5);
       run.chain = 0;
@@ -644,6 +640,7 @@ export class Game {
     this.traffic.knock(car, dv * 0.55, sideX * (2.5 + severity * 6));
     sim.v = Math.max(cv * 0.5, sim.v * 0.3);
     sim.vx = -sideX * (3 + severity * 4);
+    sim.heading = -sideX * (0.12 + severity * 0.15);
     this.car.impact(hx, hy, hz, severity);
     this.rig.addShake(0.6 + severity * 0.8);
     this.audio.play('crash');
@@ -678,6 +675,10 @@ export class Game {
     sim.v = Math.max(0, sim.v - (this.finishReason === 'wrecked' ? 28 : 14) * sdt);
     sim.vx *= Math.exp(-2 * sdt);
     sim.x = clamp(sim.x + sim.vx * sdt, -sim.limitX, sim.limitX);
+    sim.heading *= Math.exp(-2.5 * sdt);
+    sim.slip *= Math.exp(-3 * sdt);
+    sim.steer = damp(sim.steer, 0, 6, dt);
+    sim.skid = damp(sim.skid, sim.v > 6 ? 0.9 : 0, 8, dt);
     sim.s += sim.v * sdt;
     sim.braking = true;
     sim.throttle = 0;
@@ -694,7 +695,7 @@ export class Game {
   private endRun(): void {
     const run = this.run!;
     const result = run.result(this.finishReason);
-    const earned = result.coins + result.bonusCoins;
+    const earned = result.coins;
     const best = this.save.recordRun(run.mode, result.score, earned, result.distance);
     this.audio.setEngineRunning(false);
     this.audio.setMusic(0.45);
@@ -723,6 +724,7 @@ export class Game {
     t.yaw = this.car.yaw - this.car.spin;
     t.roadYaw = F.yaw;
     t.vx = sim.vx;
+    t.steer = this.state === 'racing' ? sim.steer : 0;
     t.speed = clamp(sim.v / sim.phys.vmax, 0, 1.3);
     t.nitro = sim.nitroActive;
     t.boost = sim.boostTimer > 0;
@@ -738,7 +740,7 @@ export class Game {
     this.syncViewport(false);
 
     if (this.state === 'racing' || this.state === 'countdown' || this.state === 'finishing') {
-      this.audio.updateEngine(sim.rpm, sim.throttle, clamp(sim.v / 90, 0, 1), sim.nitroActive, sim.scrape, sim.shiftEvent);
+      this.audio.updateEngine(sim.rpm, sim.throttle, clamp(sim.v / 90, 0, 1), sim.nitroActive, sim.scrape, sim.shiftEvent, sim.skid);
     }
   }
 
@@ -772,7 +774,6 @@ export class Game {
       h.mult = run.multiplier;
       h.chain = run.chain;
       h.chainT = run.chainTimer / 3.5;
-      h.coins = run.coins;
       h.hearts = run.hearts;
       h.timeLeft = run.timeLeft;
       h.distance = run.distance;
