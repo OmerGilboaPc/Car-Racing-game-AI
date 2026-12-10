@@ -10,6 +10,16 @@ export const MAX_HEARTS = 3;
 export const SCORE_PER_COIN = 300;
 /** garage coins for every rival beaten */
 export const RIVAL_COINS = 25;
+/** Street Race length (m) */
+export const RACE_DISTANCE = 5000;
+/** Knockout: distance between elimination gates (m) */
+export const KNOCKOUT_GATE = 1000;
+/** number of AI opponents in the race modes */
+export const RACER_COUNT = 5;
+/** garage coins by finishing place (1st..6th) */
+export const PLACE_COINS = [220, 140, 95, 60, 40, 25];
+
+export const isRaceMode = (m: GameMode): boolean => m === 'race' || m === 'knockout';
 
 export interface RunResult {
   mode: GameMode;
@@ -22,11 +32,16 @@ export interface RunResult {
   coins: number;
   scoreCoins: number;
   rivalCoins: number;
+  /** race modes: finishing place (1 = win), 0 otherwise */
+  place: number;
+  /** race modes: number of cars in the race */
+  field: number;
+  placeCoins: number;
   maxSpeed: number;
   time: number;
   maxChain: number;
   checkpoints: number;
-  reason: 'wrecked' | 'timeup';
+  reason: 'wrecked' | 'timeup' | 'finished' | 'eliminated';
 }
 
 /** Score, combo chain, lives / timer and difficulty for a single race. */
@@ -47,6 +62,9 @@ export class Run {
   checkpoints = 0;
   nextCheckpoint = CHECKPOINT_SPACING;
   over = false;
+  /** race modes: final place once known */
+  place = 0;
+  racersPassed = 0;
 
   constructor(readonly mode: GameMode, readonly startS: number) {
     this.nextCheckpoint = startS + CHECKPOINT_SPACING;
@@ -59,13 +77,15 @@ export class Run {
   /** 0..1 difficulty ramp. */
   get difficulty(): number {
     if (this.mode === 'timeattack') return clamp(0.15 + this.elapsed / 200, 0, 0.85);
+    if (isRaceMode(this.mode)) return clamp(0.2 + this.distance / 9000, 0, 0.7);
     return clamp((0.6 * this.elapsed) / 140 + (0.4 * this.distance) / 12000, 0, 1);
   }
 
   trafficParams(cap: number): TrafficParams {
     const d = this.difficulty;
+    const race = isRaceMode(this.mode);
     return {
-      count: Math.round(lerp(10, cap, d)),
+      count: Math.round(lerp(race ? 7 : 10, race ? cap * 0.65 : cap, d)),
       minV: lerp(17, 25, d),
       maxV: lerp(28, 37, d),
       laneChange: lerp(0.02, 0.1, d),
@@ -124,6 +144,15 @@ export class Run {
     return pts;
   }
 
+  /** Overtaking an AI racer. */
+  onRacerPass(): number {
+    this.racersPassed++;
+    const pts = Math.round(400 * this.multiplier);
+    this.score += pts;
+    this.bump(2);
+    return pts;
+  }
+
   /** Returns seconds added when passing a checkpoint at distance s (time attack). */
   checkCheckpoint(s: number): number {
     if (this.mode !== 'timeattack' || s < this.nextCheckpoint) return 0;
@@ -141,6 +170,7 @@ export class Run {
     this.chainTimer = 0;
     if (this.invuln > 0) return false;
     this.invuln = 2.2;
+    if (isRaceMode(this.mode)) return false; // a crash only costs time in a race
     if (this.mode === 'timeattack') {
       this.timeLeft = Math.max(0, this.timeLeft - 3);
       return false;
@@ -152,6 +182,8 @@ export class Run {
   result(reason: RunResult['reason']): RunResult {
     const scoreCoins = Math.floor(this.score / SCORE_PER_COIN);
     const rivalCoins = this.rivals * RIVAL_COINS;
+    const field = isRaceMode(this.mode) ? RACER_COUNT + 1 : 0;
+    const placeCoins = this.place > 0 ? PLACE_COINS[Math.min(PLACE_COINS.length - 1, this.place - 1)] : 0;
     return {
       mode: this.mode,
       score: Math.floor(this.score),
@@ -159,9 +191,12 @@ export class Run {
       overtakes: this.overtakes,
       nearMisses: this.nearMisses,
       rivals: this.rivals,
-      coins: scoreCoins + rivalCoins,
+      coins: scoreCoins + rivalCoins + placeCoins,
       scoreCoins,
       rivalCoins,
+      place: this.place,
+      field,
+      placeCoins,
       maxSpeed: this.maxSpeed,
       time: this.elapsed,
       maxChain: this.maxChain,

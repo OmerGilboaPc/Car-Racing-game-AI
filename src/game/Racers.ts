@@ -1,0 +1,412 @@
+import { Euler, Group, Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three';
+import { Rng, approach, clamp, damp } from '../core/math';
+import { GlowPoints } from '../fx/Glows';
+import { buildCar, type CarModel } from '../vehicles/CarBuilder';
+import { CAR_DESIGNS } from '../vehicles/designs';
+import { Frame, LANES, ROAD_HALF, Track, laneX } from '../world/Track';
+import type { Obstacle, TrafficCar } from './Traffic';
+
+/** Fictional rival drivers. Colours double as their HUD / marker colours. */
+export const RACER_PROFILES = [
+  { name: 'BLAZE', design: 'spectre', paint: '#ff6a1a', accent: '#151515', skill: 1.0 },
+  { name: 'NOVA', design: 'aero', paint: '#2fd6ff', accent: '#f4f4f4', skill: 0.985 },
+  { name: 'RONIN', design: 'phantom', paint: '#b46bff', accent: '#151515', skill: 0.97 },
+  { name: 'VIPER', design: 'thunder', paint: '#7cff4f', accent: '#151515', skill: 0.955 },
+  { name: 'KITE', design: 'kaze', paint: '#ffd21f', accent: '#202020', skill: 0.94 },
+] as const;
+
+export const PLAYER_NAME = 'YOU';
+export const PLAYER_COLOR = '#ff2fb4';
+
+export class Racer implements Obstacle {
+  s = 0;
+  x = 0;
+  v = 0;
+  vx = 0;
+  lane = 0;
+  targetLane = 0;
+  heading = 0;
+  halfW = 1;
+  halfL = 2.3;
+  /** personal top speed (m/s) */
+  vmax = 70;
+  accel = 12;
+  nitro = 1;
+  nitroT = 0;
+  draft = 0;
+  changeCd = 0;
+  reaction = 0;
+  finished = false;
+  finishT = 0;
+  /** knocked out (Knockout mode): pulls over and stops racing */
+  out = false;
+  braking = false;
+  readonly colorRgb: [number, number, number];
+
+  constructor(
+    readonly index: number,
+    readonly name: string,
+    readonly color: string,
+    readonly skill: number,
+    readonly model: CarModel,
+  ) {
+    this.halfW = model.halfW;
+    this.halfL = model.halfL;
+    const n = parseInt(color.slice(1), 16);
+    this.colorRgb = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  }
+}
+
+export interface RacerContext {
+  traffic: readonly TrafficCar[];
+  playerS: number;
+  playerX: number;
+  playerV: number;
+  /** player's car top speed: the field is tuned around it so every car can win */
+  playerVmax: number;
+  /** false during the countdown: everyone holds on the line */
+  go: boolean;
+  /** finish distance (race) or Infinity */
+  finishS: number;
+  /** 0..1, how hard the field pushes */
+  difficulty: number;
+}
+
+/** Ahead-of-us obstacle seen by a racer. */
+interface Lead {
+  gap: number;
+  v: number;
+  draftable: boolean;
+}
+
+/**
+ * AI opponents for the race modes. They drive in track space like the player:
+ * pick a lane, avoid traffic and each other, slipstream, use nitro on clear
+ * road and rubber-band gently so the pack stays together.
+ */
+export class Racers {
+  readonly group = new Group();
+  readonly glows = new GlowPoints(16);
+  readonly list: Racer[] = [];
+  private models: CarModel[] = [];
+  private rng = new Rng(11);
+  private frame = new Frame();
+  private m = new Matrix4();
+  private q = new Quaternion();
+  private e = new Euler(0, 0, 0, 'YXZ');
+  private p = new Vector3();
+  private tmp = new Vector3();
+  private one = new Vector3(1, 1, 1);
+  private time = 0;
+  active = false;
+
+  constructor(private track: Track) {
+    this.group.add(this.glows.points);
+  }
+
+  /** Build the opponent car models once (after loading). */
+  prepare(physical: boolean): void {
+    if (this.models.length) return;
+    for (const prof of RACER_PROFILES) {
+      const model = buildCar(CAR_DESIGNS[prof.design], { detail: 'high', physical });
+      (model.materials.paint as MeshStandardMaterial | undefined)?.color.set(prof.paint);
+      (model.materials.accent as MeshStandardMaterial | undefined)?.color.set(prof.accent);
+      model.root.visible = false;
+      this.group.add(model.root);
+      this.models.push(model);
+    }
+  }
+
+  /** Line up `count` opponents on a grid ahead of the player. */
+  start(seed: number, count: number, startS: number, playerLane: number): void {
+    this.rng.seed(seed);
+    this.list.length = 0;
+    this.active = count > 0;
+    for (const m of this.models) m.root.visible = false;
+    // grid: two cars per row, player at the back
+    const slots: Array<[number, number]> = [];
+    const otherLanes = [0, 1, 2, 3].filter((l) => l !== playerLane);
+    for (let row = 1; slots.length < count; row++) {
+      const lanes = row % 2 ? [otherLanes[0], otherLanes[2]] : [otherLanes[1], playerLane];
+      for (const l of lanes) if (slots.length < count) slots.push([startS + row * 9, l]);
+    }
+    for (let i = 0; i < count && i < this.models.length; i++) {
+      const prof = RACER_PROFILES[i];
+      const r = new Racer(i, prof.name, prof.paint, prof.skill, this.models[i]);
+      const [s, lane] = slots[count - 1 - i]; // strongest drivers start furthest back
+      r.s = s;
+      r.lane = r.targetLane = lane;
+      r.x = laneX(lane);
+      r.reaction = this.rng.range(0.05, 0.4);
+      r.model.root.visible = true;
+      this.list.push(r);
+    }
+  }
+
+  stop(): void {
+    this.active = false;
+    this.list.length = 0;
+    for (const m of this.models) m.root.visible = false;
+    this.glows.setDrawCount(0);
+  }
+
+  private leadFor(r: Racer, x: number, ctx: RacerContext): Lead {
+    let gap = Infinity;
+    let v = 0;
+    let draftable = false;
+    for (const c of ctx.traffic) {
+      if (!c.active || c.knocked) continue;
+      if (Math.abs(c.x - x) > 2.3) continue;
+      const d = c.s - c.halfL - (r.s + r.halfL);
+      if (d > -1.5 && d < gap) {
+        gap = d;
+        v = c.v;
+        draftable = true;
+      }
+    }
+    for (const o of this.list) {
+      if (o === r || o.out) continue;
+      if (Math.abs(o.x - x) > 2.1) continue;
+      const d = o.s - o.halfL - (r.s + r.halfL);
+      if (d > -1.5 && d < gap) {
+        gap = d;
+        v = o.v;
+        draftable = true;
+      }
+    }
+    if (Math.abs(ctx.playerX - x) < 2.1) {
+      const d = ctx.playerS - 2.3 - (r.s + r.halfL);
+      if (d > -1.5 && d < gap) {
+        gap = d;
+        v = ctx.playerV;
+        draftable = true;
+      }
+    }
+    return { gap, v, draftable };
+  }
+
+  /** Is the lane clear for a racer to move into? */
+  private laneClear(r: Racer, lane: number, ctx: RacerContext): boolean {
+    const lx = laneX(lane);
+    const behind = 7;
+    const ahead = 10 + r.v * 0.35;
+    for (const c of ctx.traffic) {
+      if (!c.active) continue;
+      if (Math.abs(c.x - lx) > 2.5 && Math.abs(laneX(c.targetLane) - lx) > 0.5) continue;
+      if (c.s > r.s - behind - c.halfL && c.s < r.s + ahead + c.halfL) return false;
+    }
+    for (const o of this.list) {
+      if (o === r || o.out) continue;
+      if (Math.abs(o.x - lx) > 2.4 && Math.abs(laneX(o.targetLane) - lx) > 0.5) continue;
+      if (o.s > r.s - behind - o.halfL && o.s < r.s + ahead * 0.6 + o.halfL) return false;
+    }
+    if (Math.abs(ctx.playerX - lx) < 2.4 && ctx.playerS > r.s - behind - 2.3 && ctx.playerS < r.s + ahead * 0.6 + 2.3) return false;
+    return true;
+  }
+
+  update(dt: number, ctx: RacerContext): void {
+    this.time += dt;
+    if (!this.active) return;
+    const pv = ctx.playerVmax;
+    for (const r of this.list) {
+      // the field scales with the player's car so every car can win a race
+      r.vmax = pv * (0.9 + 0.08 * ctx.difficulty) * (0.97 + (r.skill - 0.94) * 0.9);
+      r.accel = 9 + 6 * r.skill;
+      if (!ctx.go) {
+        r.v = 0;
+        r.vx = 0;
+        continue;
+      }
+      if (r.reaction > 0) {
+        r.reaction -= dt;
+        continue;
+      }
+      if (r.out) {
+        // eliminated: ease off and drift to the hard shoulder
+        r.v = Math.max(0, r.v - 10 * dt);
+        r.x = approach(r.x, Math.sign(r.x || 1) * (ROAD_HALF - r.halfW - 0.2), 2.5 * dt);
+        r.s += r.v * dt;
+        continue;
+      }
+
+      let target = r.vmax;
+      // rubber band: keep the pack within reach of the player (gently)
+      const gap = r.s - ctx.playerS;
+      if (!r.finished) {
+        if (gap > 40) target *= 1 - clamp((gap - 40) / 500, 0, 0.09);
+        else if (gap < -40) target *= 1 + clamp((-gap - 40) / 450, 0, 0.1);
+      } else target = Math.min(target, r.vmax * 0.6);
+
+      const lead = this.leadFor(r, r.x, ctx);
+      // slipstream behind any car 4..30 m ahead
+      const inTow = lead.draftable && lead.gap > 3 && lead.gap < 30 && r.v > 25;
+      r.draft = approach(r.draft, inTow ? 1 : 0, (inTow ? 0.9 : 2) * dt);
+      target *= 1 + 0.05 * r.draft;
+
+      // nitro on clear road, a bit more eager when the player is close
+      r.nitro = Math.min(1, r.nitro + 0.035 * dt);
+      if (r.nitroT > 0) {
+        r.nitroT -= dt;
+        target *= 1.13;
+      } else if (r.nitro > 0.6 && lead.gap > 90 && !r.finished && r.v > r.vmax * 0.8 && this.rng.chance(dt * (Math.abs(gap) < 60 ? 0.5 : 0.12))) {
+        r.nitroT = 2.2;
+        r.nitro -= 0.6;
+      }
+
+      // traffic ahead: change lane if one is clear, otherwise follow
+      r.changeCd -= dt;
+      const look = 14 + r.v * 0.9;
+      const changing = Math.abs(r.x - laneX(r.targetLane)) > 0.3;
+      if (lead.gap < look && lead.v < target - 1.5 && r.changeCd <= 0 && !changing) {
+        let best = -1;
+        let bestGap = lead.gap + 6;
+        const dirs = this.rng.chance(0.5) ? [-1, 1] : [1, -1];
+        for (const d of dirs) {
+          const l = r.lane + d;
+          if (l < 0 || l >= LANES || !this.laneClear(r, l, ctx)) continue;
+          const g = this.leadFor(r, laneX(l), ctx).gap;
+          if (g > bestGap) {
+            bestGap = g;
+            best = l;
+          }
+        }
+        if (best >= 0) {
+          r.targetLane = best;
+          r.changeCd = 0.7;
+        } else r.changeCd = 0.25;
+      }
+      const followGap = Math.max(5, r.v * 0.3);
+      r.braking = false;
+      if (lead.gap < look && !changing) {
+        const cap = lead.v + (lead.gap - followGap) * 0.6;
+        if (cap < target) {
+          target = Math.max(0, cap);
+          r.braking = lead.gap < followGap;
+        }
+      }
+
+      // longitudinal
+      if (r.v < target) r.v = Math.min(target, r.v + r.accel * (1 - 0.55 * clamp(r.v / r.vmax, 0, 1)) * dt);
+      else r.v = Math.max(target, r.v - (r.braking ? 20 : 9) * dt);
+      if (r.finished) r.v = Math.max(0, r.v - 3 * dt);
+
+      // lateral: smooth lane change, nose points where the car goes
+      const tx = laneX(r.targetLane);
+      const desired = clamp((tx - r.x) * 2.4, -6.5, 6.5);
+      r.vx = damp(r.vx, desired, 7, dt);
+      r.x += r.vx * dt;
+      if (Math.abs(tx - r.x) < 0.25) r.lane = r.targetLane;
+      const lim = ROAD_HALF - r.halfW - 0.15;
+      r.x = clamp(r.x, -lim, lim);
+      r.heading = Math.atan2(r.vx, Math.max(r.v, 4));
+      r.s += r.v * dt;
+
+      // never drive through a traffic car or another racer
+      this.resolve(r, ctx);
+
+      if (!r.finished && r.s >= ctx.finishS) {
+        r.finished = true;
+        r.finishT = this.time;
+      }
+    }
+  }
+
+  private resolve(r: Racer, ctx: RacerContext): void {
+    for (const c of ctx.traffic) {
+      if (!c.active) continue;
+      const ds = c.s - r.s;
+      const reach = c.halfL + r.halfL;
+      if (Math.abs(ds) > reach || Math.abs(c.x - r.x) > c.halfW + r.halfW - 0.1) continue;
+      if (ds > 0) {
+        r.s = c.s - reach;
+        r.v = Math.min(r.v, c.v * 0.92);
+      } else {
+        c.s = r.s - reach;
+        c.v = Math.min(c.v, r.v * 0.95);
+      }
+    }
+    for (const o of this.list) {
+      if (o === r || o.out) continue;
+      const ds = o.s - r.s;
+      const reach = o.halfL + r.halfL;
+      const dx = o.x - r.x;
+      if (Math.abs(ds) > reach || Math.abs(dx) > o.halfW + r.halfW - 0.1) continue;
+      if (Math.abs(ds) < reach * 0.6) {
+        // side by side: lean on each other
+        const push = (o.halfW + r.halfW - Math.abs(dx)) * 0.5 + 0.02;
+        const sx = Math.sign(dx) || 1;
+        r.x -= sx * push;
+        o.x += sx * push;
+      } else if (ds > 0) {
+        r.s = o.s - reach;
+        r.v = Math.min(r.v, o.v);
+      }
+    }
+  }
+
+  /** Is any racer overlapping the player's box? */
+  collide(s: number, x: number, halfW: number, halfL: number): Racer | null {
+    for (const r of this.list) {
+      if (r.out) continue;
+      if (Math.abs(r.s - s) < r.halfL + halfL - 0.1 && Math.abs(r.x - x) < r.halfW + halfW - 0.05) return r;
+    }
+    return null;
+  }
+
+  render(dt: number, playerS: number): void {
+    if (!this.active) return;
+    const F = this.frame;
+    let g = 0;
+    for (const r of this.list) {
+      const root = r.model.root;
+      const far = Math.abs(r.s - playerS) > 700;
+      root.visible = !far;
+      if (far) continue;
+      this.track.frameAt(r.s, F);
+      this.p.set(F.x + F.rx * r.x, F.y, F.z + F.rz * r.x);
+      this.e.set(Math.atan(F.slope), -(F.yaw + r.heading), 0);
+      this.q.setFromEuler(this.e);
+      root.position.copy(this.p);
+      root.quaternion.copy(this.q);
+      this.m.compose(this.p, this.q, this.one);
+      for (const w of r.model.wheels) {
+        w.spin.rotation.x += (r.v * dt) / r.model.wheelR;
+        if (w.front) w.pivot.rotation.y = -clamp(r.heading * 3, -0.4, 0.4);
+      }
+      if (r.out) continue;
+      // driver-coloured marker floating above the car
+      const [cr, cg, cb] = r.colorRgb;
+      this.tmp.set(0, r.model.height + 1.0 + Math.sin(this.time * 4 + r.index) * 0.1, 0).applyMatrix4(this.m);
+      this.glows.set(g++, this.tmp.x, this.tmp.y, this.tmp.z, cr * 1.6, cg * 1.6, cb * 1.6, 1.4);
+      // tail lights (brighter when braking), nitro glow at the exhaust
+      const tails = r.model.tailLights;
+      const bright = r.braking ? 2.4 : 1.1;
+      for (let t = 0; t < 2 && t < tails.length; t++) {
+        const tl = tails[tails.length > 2 ? (t === 0 ? 0 : tails.length - 1) : t];
+        this.tmp.copy(tl).applyMatrix4(this.m);
+        this.glows.set(g++, this.tmp.x, this.tmp.y, this.tmp.z, bright, 0.05, 0.06, r.braking ? 1.0 : 0.75);
+      }
+      if (r.nitroT > 0 && r.model.exhausts.length) {
+        this.tmp.copy(r.model.exhausts[0]).applyMatrix4(this.m);
+        this.glows.set(g++, this.tmp.x, this.tmp.y, this.tmp.z, 0.4, 0.8, 2.2, 2.2);
+      }
+      if (g > this.glows.capacity - 5) break;
+    }
+    this.glows.setDrawCount(g);
+    this.glows.commit(0, Math.max(1, g));
+  }
+
+  /** Current running order including the player: returns player's position (1-based). */
+  standings(playerS: number, playerFinishedAt: number, out: Array<{ name: string; color: string; s: number; me: boolean; out: boolean; done: boolean }>): number {
+    out.length = 0;
+    for (const r of this.list) out.push({ name: r.name, color: r.color, s: r.finished ? 1e9 - r.finishT : r.s, me: false, out: r.out, done: r.finished });
+    out.push({ name: PLAYER_NAME, color: PLAYER_COLOR, s: playerFinishedAt >= 0 ? 1e9 - playerFinishedAt : playerS, me: true, out: false, done: playerFinishedAt >= 0 });
+    // eliminated drivers drop to the bottom in the order they went out
+    out.sort((a, b) => (a.out !== b.out ? (a.out ? 1 : -1) : b.s - a.s));
+    return out.findIndex((e) => e.me) + 1;
+  }
+
+  get clock(): number {
+    return this.time;
+  }
+}

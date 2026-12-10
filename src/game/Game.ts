@@ -17,12 +17,23 @@ import { carById, carPhysics } from './cars';
 import { PickupKind, Pickups } from './Pickups';
 import { PlayerSim } from './Player';
 import { PlayerCar } from './PlayerCar';
-import { Run, type RunResult } from './Run';
+import { Racers, type Racer, type RacerContext } from './Racers';
+import { KNOCKOUT_GATE, RACE_DISTANCE, RACER_COUNT, Run, isRaceMode, type RunResult } from './Run';
 import type { GameMode, Save } from './Save';
 import { Traffic, type TrafficParams } from './Traffic';
 
 export type GameState = 'menu' | 'garage' | 'countdown' | 'racing' | 'paused' | 'finishing' | 'gameover';
-export type PopupKind = 'overtake' | 'near' | 'rival' | 'checkpoint' | 'crash' | 'nitro' | 'boost' | 'info' | 'start';
+export type PopupKind = 'overtake' | 'near' | 'rival' | 'checkpoint' | 'crash' | 'nitro' | 'boost' | 'info' | 'start' | 'draft' | 'position';
+
+export interface StandingRow {
+  name: string;
+  color: string;
+  /** metres ahead (+) / behind (-) of the player */
+  gap: number;
+  me: boolean;
+  out: boolean;
+  done: boolean;
+}
 
 export interface Hud {
   speed: number;
@@ -38,6 +49,15 @@ export interface Hud {
   timeLeft: number;
   distance: number;
   rivalGap: number | null;
+  /** race modes: current position (1-based), 0 otherwise */
+  position: number;
+  field: number;
+  standings: StandingRow[];
+  /** race: metres to the finish; knockout: metres to the next elimination gate */
+  togo: number;
+  /** knockout: the player is currently last of the cars still in */
+  danger: boolean;
+  draft: number;
   boost: boolean;
   fps: number;
   mode: GameMode;
@@ -79,6 +99,12 @@ export class Game {
     timeLeft: 0,
     distance: 0,
     rivalGap: null,
+    position: 0,
+    field: 0,
+    standings: [],
+    togo: 0,
+    danger: false,
+    draft: 0,
     boost: false,
     fps: 60,
     mode: 'endless',
@@ -90,6 +116,20 @@ export class Game {
   private world: World;
   private env: Environment;
   private traffic: Traffic;
+  private racers: Racers;
+  private raceCtx: RacerContext = { traffic: [], playerS: 0, playerX: 0, playerV: 0, playerVmax: 70, go: false, finishS: Infinity, difficulty: 0 };
+  private finishS = Infinity;
+  /** knockout: gates passed by the player / each racer */
+  private koPlayer = 0;
+  private koRacer: number[] = [];
+  private koNext = 1;
+  private playerFinishT = -1;
+  private racerAhead: boolean[] = [];
+  /** time each racer was last passed for points (stops pass / re-pass farming) */
+  private racerPassT: number[] = [];
+  private draftPopupT = 0;
+  private contactT = 0;
+  private standingsTmp: Array<{ name: string; color: string; s: number; me: boolean; out: boolean; done: boolean }> = [];
   private pickups: Pickups;
   private flames: ParticleSystem;
   private smoke: ParticleSystem;
@@ -154,6 +194,9 @@ export class Game {
     this.traffic = new Traffic(this.track, TRAFFIC_CAP);
     this.traffic.prepareRivals(q.physicalPaint);
     scene.add(this.traffic.group);
+    this.racers = new Racers(this.track);
+    this.racers.prepare(q.physicalPaint);
+    scene.add(this.racers.group);
     this.pickups = new Pickups(this.track);
     scene.add(this.pickups.group);
 
@@ -263,6 +306,8 @@ export class Game {
     this.track.ensure(this.startS + 1200);
     this.world.rebuildAll(this.startS);
     this.traffic.reset(this.seed);
+    this.racers.stop();
+    this.traffic.obstacles = [];
     this.pickups.reset(this.seed, this.startS);
     this.flames.clear();
     this.smoke.clear();
@@ -332,10 +377,31 @@ export class Game {
     this.run = new Run(mode, this.startS);
     this.hud.best = this.save.data.best[mode];
     this.traffic.reset(this.seed);
+    const race = isRaceMode(mode);
+    this.racers.stop();
+    this.traffic.obstacles = [];
+    this.finishS = Infinity;
+    this.playerFinishT = -1;
+    this.koPlayer = 0;
+    this.koNext = 1;
+    this.koRacer = [];
+    this.racerAhead = [];
+    this.draftPopupT = 0;
+    this.contactT = 0;
+    if (race) {
+      this.racers.start(this.seed, RACER_COUNT, this.startS, START_LANE);
+      this.traffic.obstacles = this.racers.list;
+      this.koRacer = this.racers.list.map(() => 0);
+      this.racerAhead = this.racers.list.map(() => true);
+      this.racerPassT = this.racers.list.map(() => -99);
+      if (mode === 'race') this.finishS = this.startS + RACE_DISTANCE;
+    }
     const params = this.run.trafficParams(QUALITY[this.quality].trafficCap);
-    this.traffic.populate(this.startS, this.sim.x, params, 90, 520);
+    this.traffic.populate(this.startS, this.sim.x, params, race ? 160 : 90, 520);
     this.pickups.reset(this.seed, this.startS);
     if (mode === 'timeattack') this.pickups.setGate(0, this.run.nextCheckpoint);
+    if (mode === 'race') this.pickups.setGate(0, this.finishS);
+    if (mode === 'knockout') this.pickups.setGate(0, this.startS + KNOCKOUT_GATE);
     this.rivalNextS = this.startS + 900;
     this.rivalBeaten = false;
     this.rivalWasActive = false;
@@ -461,6 +527,7 @@ export class Game {
     sim.rpm = damp(sim.rpm, gas ? 0.62 + Math.sin(this.time * 30) * 0.02 : 0.15, gas ? 5 : 3, dt);
     this.launchHeld = gas;
     this.traffic.update(dt, sim.s, sim.x, 0, sim.halfW, this.run!.trafficParams(QUALITY[this.quality].trafficCap), false);
+    this.updateRacers(dt, false);
     if (n === 0) {
       this.rig.setMode('chase');
       this.setState('racing');
@@ -504,6 +571,8 @@ export class Game {
 
     const params = run.trafficParams(QUALITY[this.quality].trafficCap);
     this.traffic.update(h, sim.s, sim.x, sim.v, sim.halfW, params, true);
+    if (this.racers.active) this.raceStep(h);
+    this.updateDraft(h);
 
     // overtakes, near misses, rival
     for (const e of this.traffic.passEvents) {
@@ -534,6 +603,7 @@ export class Game {
       const c = this.traffic.collide(sim.s, sim.x, sim.halfW, sim.halfL);
       if (c) this.handleCollision(c.s, c.x, c.v, c.halfW, c.halfL, c);
     }
+    if (this.racers.active) this.racerContact(h);
     this.car.ghost = run.invuln;
 
     // pickups
@@ -576,7 +646,13 @@ export class Game {
       if (sec > 10) this.lastWarnSec = 99;
     }
 
-    // rivals: one at a time, every ~1.8 km
+    // rivals: one at a time, every ~1.8 km (not in the race modes: the whole field are rivals there)
+    if (isRaceMode(run.mode)) {
+      const res = run.tick(h, sim.s - prevS, sim.kmh);
+      if (res === 'timeup') this.finish('timeup');
+      if (this.state === 'racing') this.checkRaceEnd();
+      return;
+    }
     let rivalActive = !!this.traffic.rival;
     if (this.rivalWasActive && !rivalActive && !this.rivalBeaten) this.hooks.popup('RIVAL ESCAPED', 'info');
     if (!rivalActive && sim.s > this.rivalNextS && sim.v > 25) {
@@ -593,6 +669,168 @@ export class Game {
 
     const res = run.tick(h, sim.s - prevS, sim.kmh);
     if (res === 'timeup') this.finish('timeup');
+  }
+
+  // ------------------------------------------------------------------ race modes
+
+  private updateRacers(dt: number, go: boolean): void {
+    if (!this.racers.active) return;
+    const sim = this.sim;
+    const c = this.raceCtx;
+    c.traffic = this.traffic.cars;
+    c.playerS = sim.s;
+    c.playerX = sim.x;
+    c.playerV = sim.v;
+    c.playerVmax = sim.phys.vmax;
+    c.go = go;
+    c.finishS = this.finishS;
+    c.difficulty = this.run ? this.run.difficulty : 0.3;
+    this.racers.update(dt, c);
+  }
+
+  /** Racers, passes and position changes for one physics step. */
+  private raceStep(h: number): void {
+    const run = this.run!;
+    const sim = this.sim;
+    this.updateRacers(h, true);
+    const list = this.racers.list;
+    const now = this.racers.clock;
+    let passed: string | null = null;
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      const ahead = r.s > sim.s;
+      if (this.racerAhead[i] && !ahead && !r.out && !r.finished && now - this.racerPassT[i] > 6) {
+        this.racerPassT[i] = now;
+        passed = r.name;
+      }
+      this.racerAhead[i] = ahead;
+    }
+    const pos = this.racers.standings(sim.s, this.playerFinishT, this.standingsTmp);
+    if (passed) {
+      const pts = run.onRacerPass();
+      this.hooks.popup(pos === 1 ? 'P1 · YOU LEAD' : `PASSED ${passed}`, pos === 1 ? 'position' : 'rival', `P${pos} +${pts}`);
+      this.audio.play('overtake');
+      sim.addNitro(0.05);
+    }
+    if (run.mode === 'knockout') this.knockoutStep();
+  }
+
+  /** Knockout: the last car through each gate is eliminated. */
+  private knockoutStep(): void {
+    const sim = this.sim;
+    const base = this.startS;
+    const gateS = (k: number): number => base + k * KNOCKOUT_GATE;
+    while (sim.s >= gateS(this.koPlayer + 1)) this.koPlayer++;
+    const list = this.racers.list;
+    for (let i = 0; i < list.length; i++) while (!list[i].out && list[i].s >= gateS(this.koRacer[i] + 1)) this.koRacer[i]++;
+    const k = this.koNext;
+    const alive = list.filter((r) => !r.out);
+    const total = alive.length + 1;
+    let crossed = this.koPlayer >= k ? 1 : 0;
+    for (let i = 0; i < list.length; i++) if (!list[i].out && this.koRacer[i] >= k) crossed++;
+    if (crossed >= total - 1) {
+      // everyone except one is through gate k
+      if (this.koPlayer < k) {
+        this.run!.place = total;
+        this.hooks.popup('ELIMINATED', 'crash', `out in P${total}`);
+        this.finish('eliminated');
+        return;
+      }
+      const victim = list.find((r, i) => !r.out && this.koRacer[i] < k);
+      if (victim) {
+        victim.out = true;
+        this.hooks.popup(`${victim.name} OUT`, 'rival', `${total - 1} left`);
+        this.audio.play('rival');
+        this.sim.addNitro(0.25);
+      }
+      this.koNext++;
+      if (alive.length - (victim ? 1 : 0) === 0) {
+        this.run!.place = 1;
+        this.playerFinishT = this.racers.clock;
+        this.hooks.popup('LAST ONE STANDING', 'checkpoint', 'you win!');
+        this.audio.play('checkpoint');
+        this.finish('finished');
+        return;
+      }
+    }
+    this.pickups.setGate(0, gateS(this.koPlayer + 1));
+  }
+
+  private checkRaceEnd(): void {
+    const run = this.run!;
+    if (run.mode !== 'race' || this.sim.s < this.finishS) return;
+    this.playerFinishT = this.racers.clock;
+    const pos = this.racers.standings(this.sim.s, this.playerFinishT, this.standingsTmp);
+    run.place = pos;
+    this.hooks.popup(pos === 1 ? 'WINNER!' : `FINISHED P${pos}`, pos === 1 ? 'checkpoint' : 'info', `${this.standingsTmp.length} cars`);
+    this.audio.play(pos === 1 ? 'checkpoint' : 'rival');
+    this.finish('finished');
+  }
+
+  /** Door-to-door contact with an AI racer: shove, scrub speed, no crash. */
+  private racerContact(h: number): void {
+    const sim = this.sim;
+    this.contactT -= h;
+    const r: Racer | null = this.racers.collide(sim.s, sim.x, sim.halfW, sim.halfL);
+    if (!r) return;
+    const ds = r.s - sim.s;
+    const dx = r.x - sim.x;
+    const side = Math.sign(dx) || 1;
+    const reachS = r.halfL + sim.halfL;
+    if (Math.abs(ds) < reachS * 0.7) {
+      const push = (r.halfW + sim.halfW - Math.abs(dx)) * 0.5 + 0.03;
+      sim.x -= side * push;
+      r.x += side * push;
+      sim.vx = -side * Math.max(2.5, Math.abs(sim.vx) * 0.5);
+      r.vx = side * 3;
+      sim.v *= 0.985;
+    } else if (ds > 0) {
+      // tapping the racer ahead
+      sim.s = r.s - reachS;
+      sim.v = Math.min(sim.v, r.v - 1);
+      r.v += 1;
+    } else {
+      r.s = sim.s - reachS;
+      r.v = Math.min(r.v, sim.v - 1);
+      sim.v += 0.8;
+    }
+    if (this.contactT <= 0) {
+      this.contactT = 0.5;
+      this.run!.chain = 0;
+      this.run!.chainTimer = 0;
+      this.rig.addShake(0.3);
+      this.audio.play('hit');
+      this.track.frameAt(sim.s, this.F);
+      const F = this.F;
+      const cx = sim.x + dx * 0.5;
+      this.car.impact(F.x + F.rx * cx, F.y + 0.7, F.z + F.rz * cx, 0.15);
+    }
+  }
+
+  /** Slipstream: tucked in 4-32 m behind a car at speed. */
+  private updateDraft(h: number): void {
+    const sim = this.sim;
+    let best = Infinity;
+    if (sim.v > 25) {
+      for (const c of this.traffic.cars) {
+        if (!c.active || c.knocked || Math.abs(c.x - sim.x) > 1.5) continue;
+        const d = c.s - c.halfL - (sim.s + sim.halfL);
+        if (d > 2 && d < best) best = d;
+      }
+      for (const r of this.racers.list) {
+        if (r.out || Math.abs(r.x - sim.x) > 1.5) continue;
+        const d = r.s - r.halfL - (sim.s + sim.halfL);
+        if (d > 2 && d < best) best = d;
+      }
+    }
+    const inTow = best < 32;
+    sim.draft = Math.max(0, Math.min(1, sim.draft + (inTow ? 0.9 : -2.2) * h));
+    if (inTow) sim.addNitro(0.03 * sim.draft * h);
+    this.draftPopupT -= h;
+    if (sim.draft >= 0.99 && this.draftPopupT <= 0) {
+      this.draftPopupT = 6;
+      this.hooks.popup('SLIPSTREAM', 'draft', 'speed + nitro');
+    }
   }
 
   private handleCollision(cs: number, cx: number, cv: number, chw: number, chl: number, car: import('./Traffic').TrafficCar): void {
@@ -652,6 +890,7 @@ export class Game {
     }
     this.slowmo = 0.45;
     if (run.mode === 'endless') this.hooks.popup('CRASH', 'crash', run.hearts === 1 ? 'last life!' : `${run.hearts} lives left`);
+    else if (isRaceMode(run.mode)) this.hooks.popup('CRASH', 'crash', 'keep going!');
     else this.hooks.popup('CRASH', 'crash', '-3s');
   }
 
@@ -660,6 +899,7 @@ export class Game {
     this.timeScale = reason === 'wrecked' ? 0.35 : 1;
     this.spinV = reason === 'wrecked' ? (this.rng.chance(0.5) ? 1 : -1) * (2.5 + this.sim.v * 0.04) : 0;
     this.rig.setMode('crash');
+    this.sim.draft = 0;
     if (reason === 'timeup') {
       this.hooks.popup("TIME'S UP", 'crash');
       this.audio.play('gameover');
@@ -672,7 +912,7 @@ export class Game {
     const sdt = dt * this.timeScale;
     if (this.state === 'finishing') this.timeScale = Math.min(1, this.timeScale + dt * 0.35);
     // coast / skid to a halt
-    sim.v = Math.max(0, sim.v - (this.finishReason === 'wrecked' ? 28 : 14) * sdt);
+    sim.v = Math.max(0, sim.v - (this.finishReason === 'wrecked' ? 28 : this.finishReason === 'finished' ? 9 : 14) * sdt);
     sim.vx *= Math.exp(-2 * sdt);
     sim.x = clamp(sim.x + sim.vx * sdt, -sim.limitX, sim.limitX);
     sim.heading *= Math.exp(-2.5 * sdt);
@@ -689,6 +929,7 @@ export class Game {
     this.spinV *= Math.exp(-1.8 * sdt);
     this.car.ghost = 0;
     this.traffic.update(sdt, sim.s, sim.x, sim.v, sim.halfW, this.run ? this.run.trafficParams(QUALITY[this.quality].trafficCap) : this.menuParams, false);
+    if (this.state === 'finishing') this.updateRacers(sdt, true);
     if (this.state === 'finishing' && this.stateT > 2.3) this.endRun();
   }
 
@@ -696,10 +937,10 @@ export class Game {
     const run = this.run!;
     const result = run.result(this.finishReason);
     const earned = result.coins;
-    const best = this.save.recordRun(run.mode, result.score, earned, result.distance);
+    const best = this.save.recordRun(run.mode, result.score, earned, result.distance, result.place);
     this.audio.setEngineRunning(false);
     this.audio.setMusic(0.45);
-    if (this.finishReason === 'wrecked') this.audio.play('gameover');
+    if (this.finishReason === 'wrecked' || this.finishReason === 'eliminated') this.audio.play('gameover');
     this.setState('gameover');
     this.hooks.gameOver(result, best, earned);
   }
@@ -714,6 +955,7 @@ export class Game {
     const fx = true;
     this.car.update(dt, sim, F, fx);
     this.traffic.render(dt);
+    this.racers.render(dt, sim.s);
     this.pickups.render();
     this.flames.update(dt);
     this.smoke.update(dt);
@@ -732,7 +974,7 @@ export class Game {
     this.rig.update(dt, t);
 
     const racing = this.state === 'racing';
-    const sl = racing ? clamp((t.speed - 0.55) / 0.45, 0, 1) * 0.45 + (sim.nitroActive ? 0.75 : 0) + (sim.boostTimer > 0 ? 0.35 : 0) : 0;
+    const sl = racing ? clamp((t.speed - 0.55) / 0.45, 0, 1) * 0.45 + (sim.nitroActive ? 0.75 : 0) + (sim.boostTimer > 0 ? 0.35 : 0) + sim.draft * 0.3 : 0;
     this.speedLines.intensity = damp(this.speedLines.intensity, sl, 5, dt);
     this.speedLines.update(dt, sim.v + 20);
 
@@ -752,6 +994,7 @@ export class Game {
     const mp = this.engine.maxPointSize;
     this.world.staticGlows.setViewport(h, cam.fov, mp);
     this.traffic.glows.setViewport(h, cam.fov, mp);
+    this.racers.glows.setViewport(h, cam.fov, mp);
     this.pickups.glows.setViewport(h, cam.fov, mp);
     this.car.setViewport(h, cam.fov, mp);
     this.flames.setViewport(h, cam.fov, mp);
@@ -780,6 +1023,37 @@ export class Game {
       h.nextCheckpoint = Math.max(0, run.nextCheckpoint - sim.s);
     }
     h.rivalGap = this.traffic.rivalGap(sim.s);
+    h.draft = sim.draft;
+    if (this.racers.active && run) {
+      const rows = this.standingsTmp;
+      h.position = this.racers.standings(sim.s, this.playerFinishT, rows);
+      h.field = rows.length;
+      h.standings.length = rows.length;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const row = (h.standings[i] ??= { name: '', color: '', gap: 0, me: false, out: false, done: false });
+        row.name = r.name;
+        row.color = r.color;
+        row.gap = r.done || r.me ? 0 : r.s - sim.s;
+        row.me = r.me;
+        row.out = r.out;
+        row.done = r.done;
+      }
+      if (run.mode === 'race') {
+        h.togo = Math.max(0, this.finishS - sim.s);
+        h.danger = false;
+      } else {
+        h.togo = Math.max(0, this.startS + (this.koPlayer + 1) * KNOCKOUT_GATE - sim.s);
+        let alive = 1;
+        for (const r of this.racers.list) if (!r.out) alive++;
+        h.danger = h.position === alive && alive > 1;
+      }
+    } else {
+      h.position = 0;
+      h.field = 0;
+      h.standings.length = 0;
+      h.danger = false;
+    }
   }
 
   // ------------------------------------------------------------------ performance
