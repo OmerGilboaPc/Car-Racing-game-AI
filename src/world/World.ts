@@ -246,6 +246,8 @@ export class World {
   private lampGlow = 1;
   private seed = 1;
   readonly roadMat: Material;
+  /** textures created by (and only used by) this world */
+  private owned: Texture[] = [];
 
   // temporaries
   private m = new Matrix4();
@@ -335,10 +337,12 @@ export class World {
     const unitBox = unitBoxGeometry();
     for (const style of facadeStyles) {
       const set = facadeTextures(style, opts.anisotropy, 100 + style);
+      this.owned.push(set.map, set.windows);
       const mat = this.facadeMaterial(set, style);
       this.buildings.push(add(new SlotInstancer(unitBox, mat, slots, style === FacadeStyle.Residential ? 7 : 5, true)));
     }
     const glassSet = facadeTextures(FacadeStyle.Glass, opts.anisotropy, 211);
+    this.owned.push(glassSet.map, glassSet.windows);
     this.towers = add(new SlotInstancer(towerGeometry(), this.facadeMaterial(glassSet, 10), slots, 3, true));
 
     this.pillars = add(new SlotInstancer(bridgePillarGeometry(), propMat, slots, 1));
@@ -347,6 +351,7 @@ export class World {
     const gg = gantryGeometry();
     this.gantries = add(new SlotInstancer(gg.frame, propMat, slots, 1));
     const signTex = gantrySignTexture();
+    this.owned.push(signTex);
     const signMat = patchMaterial(
       new MeshLambertMaterial({ map: signTex, emissiveMap: signTex, emissive: new Color(0.35, 0.35, 0.35) }),
       undefined,
@@ -355,6 +360,7 @@ export class World {
     this.gantrySigns = add(new SlotInstancer(gg.signs, signMat, slots, 1));
 
     const ads = adAtlasTexture();
+    this.owned.push(ads);
     const adMat = patchMaterial(new MeshLambertMaterial({ map: ads, emissiveMap: ads, emissive: new Color(0.7, 0.7, 0.7) }), undefined, 'fog-ad');
     for (let q = 0; q < 4; q++) {
       const bg = billboardGeometry(q);
@@ -820,10 +826,18 @@ export class World {
     }
   }
 
+  /** Free GPU resources. Shared textures passed in (road, detail) are left alone. */
   dispose(): void {
+    const mats = new Set<Material>();
     this.group.traverse((o) => {
       const mesh = o as Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
+      const m = mesh.material as Material | Material[] | undefined;
+      if (Array.isArray(m)) m.forEach((x) => mats.add(x));
+      else if (m) mats.add(m);
     });
+    for (const m of mats) m.dispose();
+    for (const t of this.owned) t.dispose();
+    this.owned.length = 0;
   }
 }
