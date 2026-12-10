@@ -52,7 +52,7 @@ export interface PickupEvent {
   z: number;
 }
 
-const COIN_CAP = 96;
+const COIN_CAP = 64;
 const NITRO_CAP = 4;
 const BOOST_CAP = 4;
 
@@ -86,17 +86,14 @@ export class Pickups {
     // ---- coin
     const prof = [
       new Vector2(0.0, 0.05),
-      new Vector2(0.3, 0.05),
-      new Vector2(0.33, 0.07),
-      new Vector2(0.43, 0.07),
-      new Vector2(0.47, 0.035),
-      new Vector2(0.47, -0.035),
-      new Vector2(0.43, -0.07),
-      new Vector2(0.33, -0.07),
-      new Vector2(0.3, -0.05),
+      new Vector2(0.31, 0.05),
+      new Vector2(0.44, 0.07),
+      new Vector2(0.47, 0.0),
+      new Vector2(0.44, -0.07),
+      new Vector2(0.31, -0.05),
       new Vector2(0.0, -0.05),
     ];
-    const coinG = new LatheGeometry(prof, 28);
+    const coinG = new LatheGeometry(prof, 18);
     coinG.rotateX(Math.PI / 2);
     const coinMat = patchMaterial(
       new MeshStandardMaterial({ color: new Color('#ffc53a'), metalness: 1, roughness: 0.26, emissive: new Color('#8a5a00'), emissiveIntensity: 0.75 }),
@@ -317,28 +314,31 @@ export class Pickups {
     check(this.boosts, 3.8, 0.6);
   }
 
-  render(): void {
+  private place(s: number, x: number, h: number, yaw: number, scale: number): Matrix4 {
     const F = this.frame;
+    this.track.frameAt(s, F);
+    this.p.set(F.x + F.rx * x, F.y + h, F.z + F.rz * x);
+    this.e.set(0, -F.yaw + yaw, 0);
+    this.q.setFromEuler(this.e);
+    this.sc.setScalar(scale);
+    return this.m.compose(this.p, this.q, this.sc);
+  }
+
+  render(): void {
     let g = 0;
     this.boostMat.uniforms.uTime.value = this.time;
-    const place = (s: number, x: number, h: number, yaw: number, scale: number): Matrix4 => {
-      this.track.frameAt(s, F);
-      this.p.set(F.x + F.rx * x, F.y + h, F.z + F.rz * x);
-      this.e.set(0, -F.yaw + yaw, 0);
-      this.q.setFromEuler(this.e);
-      this.sc.setScalar(scale);
-      return this.m.compose(this.p, this.q, this.sc);
-    };
+    let coinCount = 0;
     for (let i = 0; i < this.coins.length; i++) {
       const it = this.coins[i];
       if (!it.active) {
         this.coinMesh.setMatrixAt(i, ZERO);
         continue;
       }
+      coinCount = i + 1;
       const c = it.collected;
       const h = 1.0 + Math.sin(this.time * 3 + it.phase) * 0.12 + c * 6;
       const scale = c > 0 ? Math.max(0, 1 - c * 2.2) : 1;
-      this.coinMesh.setMatrixAt(i, place(it.s, it.x, h, this.time * 3.2 + it.phase + c * 20, scale * 1.05));
+      this.coinMesh.setMatrixAt(i, this.place(it.s, it.x, h, this.time * 3.2 + it.phase + c * 20, scale * 1.05));
       if (c === 0) this.glows.set(g++, this.p.x, this.p.y, this.p.z, 0.55, 0.38, 0.05, 1.5);
     }
     for (let i = 0; i < this.nitros.length; i++) {
@@ -347,7 +347,7 @@ export class Pickups {
         this.nitroMesh.setMatrixAt(i, ZERO);
         continue;
       }
-      this.nitroMesh.setMatrixAt(i, place(it.s, it.x, 1.1 + Math.sin(this.time * 2.5 + it.phase) * 0.15, this.time * 2, 1.15));
+      this.nitroMesh.setMatrixAt(i, this.place(it.s, it.x, 1.1 + Math.sin(this.time * 2.5 + it.phase) * 0.15, this.time * 2, 1.15));
       this.glows.set(g++, this.p.x, this.p.y, this.p.z, 0.2, 0.7, 1.6, 3.2);
     }
     for (let i = 0; i < this.boosts.length; i++) {
@@ -356,18 +356,19 @@ export class Pickups {
         this.boostMesh.setMatrixAt(i, ZERO);
         continue;
       }
-      this.boostMesh.setMatrixAt(i, place(it.s, it.x, 0.03, 0, 1));
+      this.boostMesh.setMatrixAt(i, this.place(it.s, it.x, 0.03, 0, 1));
     }
     for (let k = 0; k < 2; k++) {
       const gate = this.gates[k];
       const s = this.gateS[k];
       gate.visible = s >= 0;
       if (s >= 0) {
-        place(s, 0, 0, 0, 1);
+        this.place(s, 0, 0, 0, 1);
         gate.position.copy(this.p);
         gate.quaternion.copy(this.q);
       }
     }
+    this.coinMesh.count = Math.max(1, coinCount);
     this.coinMesh.instanceMatrix.needsUpdate = true;
     this.nitroMesh.instanceMatrix.needsUpdate = true;
     this.boostMesh.instanceMatrix.needsUpdate = true;

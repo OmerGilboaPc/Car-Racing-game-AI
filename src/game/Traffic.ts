@@ -57,6 +57,8 @@ export class TrafficCar {
   rival = false;
   braking = false;
   yaw = 0;
+  /** seconds left of yielding (slowing down) to break up a 4-abreast wall */
+  yieldT = 0;
 }
 
 export interface TrafficParams {
@@ -96,6 +98,7 @@ export class Traffic {
   private rivalModel: CarModel | null = null;
   readonly passEvents: PassEvent[] = [];
   private brakeFlash = 0;
+  private wallCheck = 0;
 
   constructor(private track: Track, cap: number) {
     const paintMat = patchMaterial(new MeshStandardMaterial({ roughness: 0.32, metalness: 0.5 }), undefined, 'traffic-paint');
@@ -199,6 +202,17 @@ export class Traffic {
     return true;
   }
 
+  /** Bit mask of lanes occupied (current or target lane) by cars within `window` of s. */
+  private laneMask(s: number, window: number, except: TrafficCar | null): number {
+    let mask = 0;
+    for (const c of this.cars) {
+      if (!c.active || c === except) continue;
+      if (Math.abs(c.s - s) > window + c.halfL) continue;
+      mask |= (1 << c.lane) | (1 << c.targetLane);
+    }
+    return mask;
+  }
+
   /** Number of distinct lanes blocked around distance s. */
   private lanesBlocked(s: number, window: number): number {
     let mask = 0;
@@ -213,6 +227,41 @@ export class Traffic {
     return n;
   }
 
+  private init(car: TrafficCar, s: number, lane: number, v: number): void {
+    const k = this.kinds[car.kind];
+    car.active = true;
+    car.rival = false;
+    car.s = s;
+    car.lane = car.targetLane = lane;
+    car.x = car.fromX = laneX(lane);
+    car.laneT = 1;
+    car.desiredV = v;
+    car.v = v;
+    car.color.copy(this.rng.pick(k.colors));
+    car.blink = 0;
+    car.blinkTimer = 0;
+    car.changeCooldown = this.rng.range(2, 6);
+    car.knocked = false;
+    car.spin = 0;
+    car.spinV = 0;
+    car.vx = 0;
+    car.ghost = 0;
+    car.ahead = true;
+    car.yaw = 0;
+    car.braking = false;
+    car.yieldT = 0;
+  }
+
+  /** Spawn a car in a given lane (menu ambience); no lane changes. */
+  spawnInLane(s: number, lane: number, v: number): boolean {
+    if (!this.laneFree(lane, s, 30, 30)) return false;
+    const car = this.freeCarOfKind(this.pickKind(0)) ?? this.freeCarOfKind(0);
+    if (!car) return false;
+    this.init(car, s, lane, v);
+    car.changeCooldown = 1e9;
+    return true;
+  }
+
   /** Try to spawn one car around distance `s`. */
   spawnAt(s: number, p: TrafficParams, playerX: number | null): boolean {
     const kind = this.pickKind(p.heavyBias);
@@ -224,25 +273,7 @@ export class Traffic {
       if (playerX !== null && Math.abs(laneX(lane) - playerX) < 2 && s < 140) continue;
       if (!this.laneFree(lane, s, 28, 28)) continue;
       if (this.lanesBlocked(s, 26) >= LANES - 1) return false;
-      car.active = true;
-      car.rival = false;
-      car.s = s;
-      car.lane = car.targetLane = lane;
-      car.x = car.fromX = laneX(lane);
-      car.laneT = 1;
-      car.desiredV = this.rng.range(p.minV, p.maxV) * k.speedMul;
-      car.v = car.desiredV;
-      car.color.copy(this.rng.pick(k.colors));
-      car.blink = 0;
-      car.blinkTimer = 0;
-      car.changeCooldown = this.rng.range(2, 6);
-      car.knocked = false;
-      car.spin = 0;
-      car.spinV = 0;
-      car.vx = 0;
-      car.ghost = 0;
-      car.ahead = true;
-      car.yaw = 0;
+      this.init(car, s, lane, this.rng.range(p.minV, p.maxV) * k.speedMul);
       return true;
     }
     return false;
@@ -339,6 +370,10 @@ export class Traffic {
       } else {
         const lead = this.leader(c, playerS, playerX, playerV);
         let target = c.desiredV;
+        if (c.yieldT > 0) {
+          c.yieldT -= dt;
+          target *= 0.72;
+        }
         const safe = c.v * (c.rival ? 0.55 : 1.05) + 9;
         c.braking = false;
         if (lead.gap < safe) {
@@ -354,7 +389,8 @@ export class Traffic {
           if (c.blinkTimer <= 0) {
             const lane = c.lane + c.blink;
             const playerClose = Math.abs(playerS - c.s) < 9 && Math.abs(laneX(lane) - playerX) < 2.4;
-            if (lane >= 0 && lane < LANES && this.laneFree(lane, c.s, 14, 22, c) && !playerClose) {
+            const wall = popcount(this.laneMask(c.s, 12, c) | (1 << c.lane) | (1 << lane)) >= LANES;
+            if (lane >= 0 && lane < LANES && this.laneFree(lane, c.s, 14, 22, c) && !playerClose && !wall) {
               c.fromX = c.x;
               c.targetLane = lane;
               c.laneT = 0;
@@ -368,7 +404,9 @@ export class Traffic {
             const dir = this.rng.sign();
             const lane = c.lane + dir;
             const alt = c.lane - dir;
-            const pick = lane >= 0 && lane < LANES && this.laneFree(lane, c.s, 14, 26, c) ? lane : alt >= 0 && alt < LANES && this.laneFree(alt, c.s, 14, 26, c) ? alt : -1;
+            const others = this.laneMask(c.s, 12, c) | (1 << c.lane);
+            const ok = (l: number): boolean => l >= 0 && l < LANES && this.laneFree(l, c.s, 14, 26, c) && popcount(others | (1 << l)) < LANES;
+            const pick = ok(lane) ? lane : ok(alt) ? alt : -1;
             if (pick >= 0) {
               c.blink = pick - c.lane;
               c.blinkTimer = c.rival ? 0.01 : 1.0;
@@ -401,6 +439,22 @@ export class Traffic {
       c.ahead = rel > 0;
 
       if (rel < -110 || rel > 950) this.release(c);
+    }
+
+    // break up 4-abreast walls: the rearmost car of such a cluster backs off
+    this.wallCheck -= dt;
+    if (this.wallCheck <= 0) {
+      this.wallCheck = 0.2;
+      for (const c of this.cars) {
+        if (!c.active || c.knocked || c.rival) continue;
+        if (popcount(this.laneMask(c.s, 9, null)) < LANES) continue;
+        let rear: TrafficCar | null = null;
+        for (const o of this.cars) {
+          if (!o.active || o.knocked || o.rival || Math.abs(o.s - c.s) > 9 + o.halfL) continue;
+          if (!rear || o.s < rear.s) rear = o;
+        }
+        if (rear && rear.yieldT <= 0) rear.yieldT = 3;
+      }
     }
 
     if (spawning) {
@@ -479,14 +533,23 @@ export class Traffic {
         glows.set(g++, this.tmp.x, this.tmp.y, this.tmp.z, 1.6, 0.75, 0.05, 0.9);
       }
     }
+    // draw only the instances in use and upload only that part of the buffers
     for (const k of this.kinds) {
-      for (let i = k.used; i < k.cap; i++) {
-        k.meshes[0].setMatrixAt(i, ZERO);
-        k.meshes[1].setMatrixAt(i, ZERO);
-        k.meshes[2].setMatrixAt(i, ZERO);
+      for (const m of k.meshes) {
+        m.count = k.used;
+        m.visible = k.used > 0;
+        if (k.used > 0) {
+          m.instanceMatrix.clearUpdateRanges();
+          m.instanceMatrix.addUpdateRange(0, k.used * 16);
+          m.instanceMatrix.needsUpdate = true;
+        }
       }
-      for (const m of k.meshes) m.instanceMatrix.needsUpdate = true;
-      if (k.meshes[0].instanceColor) k.meshes[0].instanceColor.needsUpdate = true;
+      const ic = k.meshes[0].instanceColor;
+      if (ic && k.used > 0) {
+        ic.clearUpdateRanges();
+        ic.addUpdateRange(0, k.used * 3);
+        ic.needsUpdate = true;
+      }
     }
     glows.setDrawCount(g);
     glows.commit(0, Math.max(1, g));
@@ -501,5 +564,11 @@ export class Traffic {
     return this.rival ? this.rival.s - playerS : null;
   }
 }
+
+const popcount = (m: number): number => {
+  let n = 0;
+  for (let i = 0; i < LANES; i++) if (m & (1 << i)) n++;
+  return n;
+};
 
 export const clampLane = (l: number): number => clamp(l, 0, LANES - 1);

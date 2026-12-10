@@ -1,0 +1,672 @@
+import type { AudioEngine, Sfx } from '../audio/AudioEngine';
+import { isTouchDevice } from '../core/Engine';
+import type { Input } from '../core/Input';
+import { formatInt } from '../core/math';
+import { CARS, carById } from '../game/cars';
+import type { Game, GameHooks, GameState, Hud, PopupKind } from '../game/Game';
+import type { RunResult } from '../game/Run';
+import type { GameMode, Save } from '../game/Save';
+import type { AtmosphereId } from '../world/Atmosphere';
+
+type BaseScreen = 'loading' | 'menu' | 'mode' | 'garage' | 'hud';
+type Overlay = 'pause' | 'over' | 'settings' | 'confirm';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`missing #${id}`);
+  return el as T;
+};
+
+const ARC_LEN = 252;
+
+/** DOM user interface: screens, HUD, popups, settings and garage. */
+export class UI implements GameHooks {
+  game!: Game;
+  private base: BaseScreen = 'loading';
+  private overlays = new Set<Overlay>();
+  private settingsReturn: Overlay | null = null;
+  private garageIndex = 0;
+  private last: Record<string, string | number | boolean> = {};
+  private popupEls: HTMLElement[] = [];
+  private toastTimer = 0;
+  private busy = false;
+  private el = {
+    hudScore: $('hud-score'),
+    hudMult: $('hud-mult'),
+    hudChain: $('hud-chain'),
+    hudDist: $('hud-dist'),
+    hudCoins: $('hud-coins'),
+    hudSpeed: $('hud-speed'),
+    hudGear: $('hud-gear'),
+    hudNitro: $('hud-nitro'),
+    hudHearts: $('hud-hearts'),
+    hudTimer: $('hud-timer'),
+    hudCp: $('hud-cp'),
+    hudRival: $('hud-rival'),
+    hudFps: $('hud-fps'),
+    speedo: $('speedo'),
+    arc: $('speedo-arc'),
+    popups: $('popups'),
+    countdown: $('countdown'),
+    flash: $('flash'),
+    fade: $('fade'),
+    nitroBtn: document.querySelector<HTMLElement>('.tc-btn.nitro'),
+  };
+
+  constructor(
+    private save: Save,
+    private audio: AudioEngine,
+    private input: Input,
+  ) {
+    if (isTouchDevice()) document.body.classList.add('touch');
+    this.input.attachTouch($('touch'));
+    this.bindButtons();
+    this.bindSettings();
+    this.applyBodyFlags();
+    this.refreshMenu();
+  }
+
+  // ------------------------------------------------------------------ screens
+
+  private setBase(s: BaseScreen): void {
+    this.base = s;
+    for (const id of ['loading', 'menu', 'mode', 'garage', 'hud'] as BaseScreen[]) {
+      $(`screen-${id}`).classList.toggle('active', id === s);
+    }
+  }
+
+  private open(o: Overlay): void {
+    this.overlays.add(o);
+    $(`screen-${o === 'over' ? 'over' : o}`).classList.add('active');
+  }
+
+  private close(o: Overlay): void {
+    this.overlays.delete(o);
+    $(`screen-${o}`).classList.remove('active');
+  }
+
+  /** Fade to black, run `fn`, fade back in. */
+  transition(fn: () => void): void {
+    if (this.busy) return;
+    this.busy = true;
+    this.el.fade.classList.add('on');
+    window.setTimeout(() => {
+      try {
+        fn();
+      } finally {
+        window.setTimeout(() => {
+          this.el.fade.classList.remove('on');
+          this.busy = false;
+        }, 60);
+      }
+    }, 240);
+  }
+
+  private sfx(s: Sfx): void {
+    this.audio.play(s);
+  }
+
+  setLoading(progress: number, text?: string): void {
+    $('loader-bar').style.width = `${Math.round(progress * 100)}%`;
+    if (text) $('loading-text').textContent = text;
+  }
+
+  /** Loading finished: wait for a tap (needed to unlock audio on mobile). */
+  ready(onStart: () => void): void {
+    this.setLoading(1, 'Ready');
+    const btn = $('btn-tap');
+    btn.classList.remove('hidden');
+    $('loading-hint').textContent = isTouchDevice() ? 'Best in landscape · Sound on' : 'Press Enter or click to start';
+    const go = (): void => {
+      btn.removeEventListener('click', go);
+      window.removeEventListener('keydown', key);
+      onStart();
+    };
+    const key = (e: KeyboardEvent): void => {
+      if (e.code === 'Enter' || e.code === 'Space') go();
+    };
+    btn.addEventListener('click', go);
+    window.addEventListener('keydown', key);
+  }
+
+  showError(msg: string): void {
+    this.setLoading(0, msg);
+    $('loading-text').style.color = '#ff8b97';
+  }
+
+  // ------------------------------------------------------------------ hooks from Game
+
+  state(s: GameState, prev: GameState): void {
+    switch (s) {
+      case 'menu':
+        this.close('pause');
+        this.close('over');
+        this.refreshMenu();
+        if (this.base !== 'mode') this.setBase('menu');
+        break;
+      case 'garage':
+        this.setBase('garage');
+        break;
+      case 'countdown':
+      case 'racing':
+        this.close('pause');
+        this.close('over');
+        this.setBase('hud');
+        if (prev !== 'paused' && s === 'countdown') this.resetHud();
+        break;
+      case 'paused':
+        this.open('pause');
+        break;
+      case 'finishing':
+        break;
+      case 'gameover':
+        break;
+    }
+  }
+
+  popup(text: string, kind: PopupKind, sub?: string): void {
+    const p = document.createElement('div');
+    p.className = `popup ${kind}`;
+    p.textContent = text;
+    if (sub) {
+      const s = document.createElement('small');
+      s.textContent = sub;
+      p.appendChild(s);
+    }
+    this.el.popups.appendChild(p);
+    this.popupEls.push(p);
+    while (this.popupEls.length > 3) this.popupEls.shift()!.remove();
+    window.setTimeout(() => {
+      p.remove();
+      const i = this.popupEls.indexOf(p);
+      if (i >= 0) this.popupEls.splice(i, 1);
+    }, 1300);
+  }
+
+  countdown(n: number): void {
+    const c = this.el.countdown;
+    c.innerHTML = '';
+    const s = document.createElement('span');
+    s.textContent = n > 0 ? String(n) : 'GO!';
+    if (n === 0) s.className = 'go';
+    c.appendChild(s);
+    if (n === 0) window.setTimeout(() => s.remove(), 900);
+  }
+
+  damage(strength: number): void {
+    const f = this.el.flash;
+    f.style.setProperty('--flash', String(Math.min(1, strength)));
+    f.classList.remove('on');
+    void f.offsetWidth;
+    f.classList.add('on');
+    if (navigator.vibrate && strength > 0.5) {
+      try {
+        navigator.vibrate(60);
+      } catch {
+        /* not allowed */
+      }
+    }
+  }
+
+  coin(): void {
+    const chip = this.el.hudCoins.parentElement!;
+    chip.classList.remove('bump');
+    void chip.offsetWidth;
+    chip.classList.add('bump');
+  }
+
+  gameOver(r: RunResult, best: boolean, earned: number): void {
+    $('over-title').textContent = r.reason === 'timeup' ? "TIME'S UP" : 'WRECKED';
+    $('over-score').textContent = formatInt(r.score);
+    $('over-best').classList.toggle('hidden', !best);
+    $('over-sub').textContent = `${r.mode === 'endless' ? 'ENDLESS' : 'TIME ATTACK'} · BEST ${formatInt(this.save.data.best[r.mode])}`;
+    $('over-dist').textContent = `${(r.distance / 1000).toFixed(2)} km`;
+    $('over-speed').textContent = `${Math.round(r.maxSpeed)} km/h`;
+    $('over-overtakes').textContent = String(r.overtakes);
+    $('over-near').textContent = String(r.nearMisses);
+    $('over-rivals').textContent = String(r.rivals);
+    $('over-chain').textContent = `x${r.maxChain}`;
+    $('over-coins').textContent = formatInt(earned);
+    $('over-coins-detail').textContent = `(${r.coins} collected + ${r.bonusCoins} score bonus)`;
+    this.open('over');
+    if (best) window.setTimeout(() => this.sfx('unlock'), 500);
+    this.refreshMenu();
+  }
+
+  // ------------------------------------------------------------------ HUD
+
+  private resetHud(): void {
+    this.last = {};
+    this.el.countdown.innerHTML = '';
+    for (const p of this.popupEls) p.remove();
+    this.popupEls.length = 0;
+    const ta = this.game.mode === 'timeattack';
+    this.el.hudHearts.classList.toggle('hidden', ta);
+    this.el.hudTimer.classList.toggle('hidden', !ta);
+    this.el.hudCp.classList.toggle('hidden', !ta);
+  }
+
+  private set(key: string, value: string | number | boolean, apply: () => void): void {
+    if (this.last[key] === value) return;
+    this.last[key] = value;
+    apply();
+  }
+
+  /** Called every frame while racing. Only touches the DOM when values change. */
+  updateHud(h: Hud): void {
+    if (this.base !== 'hud') return;
+    const e = this.el;
+    const score = Math.floor(h.score);
+    this.set('score', score, () => (e.hudScore.textContent = formatInt(score)));
+    const mult = h.mult.toFixed(1);
+    this.set('mult', mult, () => {
+      e.hudMult.textContent = `x${mult}`;
+      e.hudMult.classList.toggle('hot', h.mult >= 2);
+    });
+    const chain = Math.round(h.chainT * 50);
+    this.set('chain', chain, () => (e.hudChain.style.width = `${chain * 2}%`));
+    const dist = (h.distance / 1000).toFixed(1);
+    this.set('dist', dist, () => (e.hudDist.textContent = `${dist} km`));
+    this.set('coins', h.coins, () => (e.hudCoins.textContent = String(h.coins)));
+    const speed = Math.round(h.speed);
+    this.set('speed', speed, () => {
+      e.hudSpeed.textContent = String(speed);
+      const frac = Math.min(1, h.speed / 360);
+      e.arc.style.strokeDashoffset = String(ARC_LEN * (1 - frac));
+    });
+    this.set('gear', h.gear, () => (e.hudGear.textContent = speed < 1 ? 'N' : String(h.gear)));
+    const nitro = Math.round(h.nitro * 100);
+    this.set('nitro', nitro, () => {
+      e.hudNitro.style.transform = `scaleX(${nitro / 100})`;
+      e.nitroBtn?.classList.toggle('empty', nitro < 6);
+    });
+    this.set('nitroOn', h.nitroActive, () => e.speedo.classList.toggle('nitro', h.nitroActive));
+    if (h.mode === 'endless') {
+      this.set('hearts', h.hearts, () => {
+        const hs = e.hudHearts.children;
+        for (let i = 0; i < hs.length; i++) hs[i].classList.toggle('lost', i >= h.hearts);
+      });
+    } else {
+      const t = h.timeLeft.toFixed(1);
+      this.set('timer', t, () => {
+        e.hudTimer.textContent = t;
+        e.hudTimer.classList.toggle('low', h.timeLeft < 10);
+      });
+      const cp = Math.round(h.nextCheckpoint / 10) * 10;
+      this.set('cp', cp, () => (e.hudCp.textContent = `CHECKPOINT ${cp} m`));
+    }
+    const rival = h.rivalGap === null ? -9999 : Math.round(h.rivalGap);
+    this.set('rival', rival, () => {
+      const on = h.rivalGap !== null && h.rivalGap > 0;
+      e.hudRival.classList.toggle('hidden', !on);
+      if (on) e.hudRival.lastElementChild!.textContent = `${rival} m`;
+    });
+    if (this.save.data.settings.showFps) {
+      const fps = Math.round(h.fps);
+      this.set('fps', fps, () => (e.hudFps.textContent = `${fps} FPS`));
+    }
+  }
+
+  // ------------------------------------------------------------------ menu / garage
+
+  refreshMenu(): void {
+    const d = this.save.data;
+    $('menu-coins').textContent = formatInt(d.coins);
+    for (const el of Array.from(document.querySelectorAll('.coins-val'))) el.textContent = formatInt(d.coins);
+    $('menu-best-endless').textContent = formatInt(d.best.endless);
+    $('menu-best-ta').textContent = formatInt(d.best.timeattack);
+    $('mode-best-endless').textContent = formatInt(d.best.endless);
+    $('mode-best-ta').textContent = formatInt(d.best.timeattack);
+    $('menu-car-name').textContent = carById(d.selected).name;
+  }
+
+  private renderGarage(): void {
+    const car = CARS[this.garageIndex];
+    const d = this.save.data;
+    $('garage-index').textContent = `${this.garageIndex + 1} / ${CARS.length}`;
+    $('garage-name').textContent = car.name;
+    $('garage-tag').textContent = car.tagline;
+    const pct = (v: number): string => `${Math.round(Math.max(0.06, Math.min(1, v)) * 100)}%`;
+    $('stat-speed').style.width = pct((car.topSpeed - 210) / 140);
+    $('stat-speed-val').textContent = String(car.topSpeed);
+    $('stat-accel').style.width = pct(car.accel);
+    $('stat-accel-val').textContent = (car.accel * 10).toFixed(1);
+    $('stat-handling').style.width = pct(car.handling);
+    $('stat-handling-val').textContent = (car.handling * 10).toFixed(1);
+    $('stat-nitro').style.width = pct(car.nitro);
+    $('stat-nitro-val').textContent = `${(3 + 4 * car.nitro).toFixed(1)}s`;
+    const dots = $('garage-dots');
+    dots.innerHTML = '';
+    CARS.forEach((c, i) => {
+      const dot = document.createElement('i');
+      if (i === this.garageIndex) dot.className = 'on';
+      else if (!this.save.isUnlocked(c.id)) dot.className = 'locked';
+      dots.appendChild(dot);
+    });
+    const btn = $<HTMLButtonElement>('btn-car-action');
+    btn.classList.remove('owned');
+    btn.disabled = false;
+    if (this.save.isUnlocked(car.id)) {
+      if (d.selected === car.id) {
+        btn.textContent = 'SELECTED';
+        btn.classList.add('owned');
+      } else btn.textContent = 'SELECT';
+    } else {
+      btn.innerHTML = '';
+      const label = document.createElement('span');
+      label.textContent = d.coins >= car.price ? 'UNLOCK' : 'LOCKED';
+      const ico = document.createElement('i');
+      ico.className = 'coin-ico';
+      const price = document.createElement('span');
+      price.textContent = formatInt(car.price);
+      btn.append(label, ico, price);
+      if (d.coins < car.price) btn.disabled = true;
+    }
+    $('garage-tag').textContent = this.save.isUnlocked(car.id) || d.coins >= car.price ? car.tagline : `${car.tagline} · earn ${formatInt(car.price - d.coins)} more coins`;
+    this.refreshMenu();
+  }
+
+  private openGarage(): void {
+    this.garageIndex = Math.max(0, CARS.findIndex((c) => c.id === this.save.data.selected));
+    this.game.showGarage();
+    this.game.preview(CARS[this.garageIndex].id);
+    this.renderGarage();
+  }
+
+  private garageNav(dir: number): void {
+    this.garageIndex = (this.garageIndex + dir + CARS.length) % CARS.length;
+    this.game.preview(CARS[this.garageIndex].id);
+    this.renderGarage();
+    this.sfx('ui');
+  }
+
+  private garageAction(): void {
+    const car = CARS[this.garageIndex];
+    if (!this.save.isUnlocked(car.id)) {
+      if (!this.save.unlock(car.id, car.price)) {
+        this.sfx('error');
+        return;
+      }
+      this.sfx('unlock');
+      this.toast(`${car.name} unlocked!`);
+    } else this.sfx('confirm');
+    this.save.select(car.id);
+    this.game.selectCar(car.id);
+    this.renderGarage();
+  }
+
+  toast(msg: string): void {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.add('on');
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => t.classList.remove('on'), 2200);
+  }
+
+  // ------------------------------------------------------------------ actions
+
+  private startRace(mode: GameMode): void {
+    this.save.data.mode = mode;
+    this.save.persist();
+    this.sfx('confirm');
+    this.transition(() => {
+      this.close('over');
+      this.game.startRace(mode);
+    });
+  }
+
+  goMenu(): void {
+    this.transition(() => {
+      this.close('over');
+      this.close('pause');
+      this.setBase('menu');
+      this.game.showMenu();
+    });
+  }
+
+  /** Esc / P / gamepad start. */
+  handlePause(): void {
+    if (this.overlays.has('settings')) {
+      this.closeSettings();
+      return;
+    }
+    if (this.game.state === 'paused') {
+      this.close('pause');
+      this.game.resume();
+    } else if (this.game.isRacing) this.game.pause();
+    else if (this.base === 'mode' || this.base === 'garage') {
+      this.sfx('back');
+      if (this.base === 'garage') this.game.showMenu();
+      this.setBase('menu');
+    }
+  }
+
+  handleConfirm(): void {
+    if (this.base === 'menu' && !this.overlays.size) {
+      this.sfx('confirm');
+      this.setBase('mode');
+    } else if (this.base === 'mode') this.startRace(this.save.data.mode);
+    else if (this.overlays.has('over')) this.startRace(this.game.mode);
+    else if (this.game.state === 'paused') this.handlePause();
+  }
+
+  handleRestart(): void {
+    if (this.game.isRacing || this.game.state === 'paused' || this.game.state === 'gameover') {
+      this.transition(() => {
+        this.close('pause');
+        this.close('over');
+        this.game.restart();
+      });
+    }
+  }
+
+  private openSettings(from: Overlay | null): void {
+    this.settingsReturn = from;
+    if (from) this.close(from);
+    this.syncSettings();
+    this.open('settings');
+    this.sfx('ui');
+  }
+
+  private closeSettings(): void {
+    this.close('settings');
+    if (this.settingsReturn) this.open(this.settingsReturn);
+    this.settingsReturn = null;
+    this.sfx('back');
+  }
+
+  private bindButtons(): void {
+    const click = (id: string, fn: () => void, sound: Sfx | null = 'ui'): void => {
+      $(id).addEventListener('click', (e) => {
+        (e.currentTarget as HTMLElement).blur();
+        if (sound) this.sfx(sound);
+        fn();
+      });
+    };
+    click('btn-play', () => this.setBase('mode'), 'confirm');
+    click('btn-garage', () => this.openGarage());
+    click('btn-settings', () => this.openSettings(null));
+    click('btn-mode-back', () => this.setBase('menu'), 'back');
+    for (const card of Array.from(document.querySelectorAll<HTMLElement>('.mode-card'))) {
+      card.addEventListener('click', () => this.startRace(card.dataset.mode as GameMode));
+    }
+    click(
+      'btn-garage-back',
+      () => {
+        this.game.showMenu();
+        this.setBase('menu');
+      },
+      'back',
+    );
+    click('btn-car-prev', () => this.garageNav(-1), null);
+    click('btn-car-next', () => this.garageNav(1), null);
+    click('btn-car-action', () => this.garageAction(), null);
+    click('btn-pause', () => this.game.pause());
+    click('btn-resume', () => {
+      this.close('pause');
+      this.game.resume();
+    }, 'confirm');
+    click('btn-restart', () => this.handleRestart());
+    click('btn-pause-settings', () => this.openSettings('pause'));
+    click('btn-quit', () => this.goMenu(), 'back');
+    click('btn-again', () => this.startRace(this.game.mode), null);
+    click('btn-over-garage', () => {
+      this.transition(() => {
+        this.close('over');
+        this.game.showMenu();
+        this.openGarage();
+      });
+    });
+    click('btn-over-menu', () => this.goMenu(), 'back');
+    click('btn-settings-back', () => this.closeSettings(), null);
+    click('btn-reset', () => {
+      this.close('settings');
+      this.open('confirm');
+    });
+    click('btn-confirm-no', () => {
+      this.close('confirm');
+      this.open('settings');
+    }, 'back');
+    click('btn-confirm-yes', () => {
+      this.save.reset();
+      this.game.selectCar(this.save.data.selected);
+      this.close('confirm');
+      this.open('settings');
+      this.refreshMenu();
+      this.toast('Progress reset');
+    }, 'back');
+    click('btn-rotate-dismiss', () => document.body.classList.add('portrait-ok'));
+
+    // swipe left/right in the garage to browse cars
+    const garage = $('screen-garage');
+    let sx = 0;
+    let sy = 0;
+    let tracking = false;
+    garage.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('button')) return;
+      tracking = true;
+      sx = e.clientX;
+      sy = e.clientY;
+    });
+    garage.addEventListener('pointerup', (e) => {
+      if (!tracking) return;
+      tracking = false;
+      const dx = e.clientX - sx;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(e.clientY - sy)) this.garageNav(dx < 0 ? 1 : -1);
+    });
+    window.addEventListener('keydown', (e) => {
+      if (this.base === 'garage' && !this.overlays.size) {
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.garageNav(-1);
+        else if (e.code === 'ArrowRight' || e.code === 'KeyD') this.garageNav(1);
+        else if (e.code === 'Enter') this.garageAction();
+      } else if (this.base === 'mode' && !this.overlays.size) {
+        if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+          this.save.data.mode = this.save.data.mode === 'endless' ? 'timeattack' : 'endless';
+          this.focusMode();
+        }
+      }
+    });
+  }
+
+  private focusMode(): void {
+    const card = document.querySelector<HTMLElement>(`.mode-card[data-mode="${this.save.data.mode}"]`);
+    card?.focus();
+  }
+
+  // ------------------------------------------------------------------ settings
+
+  private bindSettings(): void {
+    const s = this.save.data.settings;
+    const range = (id: string, key: 'master' | 'music' | 'sfx'): void => {
+      const el = $<HTMLInputElement>(id);
+      el.addEventListener('input', () => {
+        s[key] = Number(el.value) / 100;
+        this.applyAudio();
+      });
+      el.addEventListener('change', () => this.save.persist());
+    };
+    range('set-master', 'master');
+    range('set-music', 'music');
+    range('set-sfx', 'sfx');
+    const toggle = (id: string, key: 'muted' | 'battery' | 'showFps' | 'autoThrottle' | 'shake', after?: () => void): void => {
+      const el = $<HTMLInputElement>(id);
+      el.addEventListener('change', () => {
+        s[key] = el.checked;
+        this.save.persist();
+        this.sfx('ui');
+        after?.();
+      });
+    };
+    toggle('set-muted', 'muted', () => this.applyAudio());
+    toggle('set-battery', 'battery');
+    toggle('set-fps', 'showFps', () => this.applyBodyFlags());
+    toggle('set-auto', 'autoThrottle', () => this.applyBodyFlags());
+    toggle('set-shake', 'shake');
+    const seg = (id: string, apply: (v: string) => void): void => {
+      const root = $(id);
+      root.addEventListener('click', (e) => {
+        const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+        if (!b?.dataset.v) return;
+        apply(b.dataset.v);
+        this.save.persist();
+        this.sfx('ui');
+        this.syncSettings();
+      });
+    };
+    seg('set-quality', (v) => {
+      s.quality = v as typeof s.quality;
+      this.game.setQuality(s.quality);
+      this.toast(`Graphics: ${v === 'auto' ? `auto (${this.game.qualityLevel})` : v}`);
+    });
+    seg('set-atmosphere', (v) => {
+      s.atmosphere = v as AtmosphereId;
+      this.game.setAtmosphere(s.atmosphere);
+    });
+  }
+
+  private syncSettings(): void {
+    const s = this.save.data.settings;
+    $<HTMLInputElement>('set-master').value = String(Math.round(s.master * 100));
+    $<HTMLInputElement>('set-music').value = String(Math.round(s.music * 100));
+    $<HTMLInputElement>('set-sfx').value = String(Math.round(s.sfx * 100));
+    $<HTMLInputElement>('set-muted').checked = s.muted;
+    $<HTMLInputElement>('set-battery').checked = s.battery;
+    $<HTMLInputElement>('set-fps').checked = s.showFps;
+    $<HTMLInputElement>('set-auto').checked = s.autoThrottle;
+    $<HTMLInputElement>('set-shake').checked = s.shake;
+    for (const [id, v] of [
+      ['set-quality', s.quality],
+      ['set-atmosphere', s.atmosphere],
+    ] as const) {
+      for (const b of Array.from($(id).querySelectorAll<HTMLElement>('button'))) b.classList.toggle('on', b.dataset.v === v);
+    }
+  }
+
+  applyAudio(): void {
+    const s = this.save.data.settings;
+    this.audio.setVolumes(s.master, s.music, s.sfx, s.muted);
+  }
+
+  toggleMute(): void {
+    const s = this.save.data.settings;
+    s.muted = !s.muted;
+    this.save.persist();
+    this.applyAudio();
+    this.toast(s.muted ? 'Sound off' : 'Sound on');
+  }
+
+  private applyBodyFlags(): void {
+    const s = this.save.data.settings;
+    document.body.classList.toggle('autogas', s.autoThrottle);
+    this.el.hudFps.classList.toggle('hidden', !s.showFps);
+  }
+
+  enterMenu(): void {
+    this.setBase('menu');
+    this.refreshMenu();
+  }
+
+  get screen(): BaseScreen {
+    return this.base;
+  }
+}

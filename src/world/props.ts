@@ -14,8 +14,8 @@ export function palmGeometry(seed = 3): BufferGeometry {
 
   // trunk
   const H = 7.6;
-  const rings = 14;
-  const radial = 7;
+  const rings = 9;
+  const radial = 6;
   const bend = 0.9;
   for (let i = 0; i <= rings; i++) {
     const t = i / rings;
@@ -40,8 +40,8 @@ export function palmGeometry(seed = 3): BufferGeometry {
 
   // fronds
   const top = new Vector3(bend, H, 0);
-  const fronds = 10;
-  const segs = 14;
+  const fronds = 9;
+  const segs = 9;
   for (let f = 0; f < fronds; f++) {
     const az = (f / fronds) * Math.PI * 2 + rng.range(-0.2, 0.2);
     const L = rng.range(3.1, 4.0);
@@ -78,9 +78,9 @@ export function palmGeometry(seed = 3): BufferGeometry {
   }
   const trunkAndFronds = rawGeometry(pos, nrm, col, idx);
   const nuts: BufferGeometry[] = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 3; i++) {
     const g = new DodecahedronGeometry(0.17, 0);
-    const a = (i / 4) * Math.PI * 2;
+    const a = (i / 3) * Math.PI * 2;
     g.translate(top.x + Math.cos(a) * 0.22, top.y - 0.25, Math.sin(a) * 0.22);
     nuts.push(paint(g, '#4a3a1e'));
   }

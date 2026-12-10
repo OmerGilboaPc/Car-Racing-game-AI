@@ -18,6 +18,8 @@ export class Input {
   onAction: ((a: InputAction) => void) | null = null;
   /** True once any touch interaction was seen (used to show touch UI). */
   usedTouch = false;
+  /** steering injected by automated tests / demo bot (-1..1) */
+  botSteer = 0;
 
   constructor() {
     window.addEventListener('keydown', (e) => {
@@ -138,7 +140,7 @@ export class Input {
     let s = 0;
     if (this.key('ArrowLeft', 'KeyA') || this.touch.left) s -= 1;
     if (this.key('ArrowRight', 'KeyD') || this.touch.right) s += 1;
-    if (s === 0) s = this.pad.steer;
+    if (s === 0) s = this.pad.steer || this.botSteer;
     return Math.max(-1, Math.min(1, s));
   }
   get gas(): boolean {
