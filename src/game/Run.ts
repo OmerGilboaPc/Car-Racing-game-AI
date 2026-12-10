@@ -10,16 +10,32 @@ export const MAX_HEARTS = 3;
 export const SCORE_PER_COIN = 300;
 /** garage coins for every rival beaten */
 export const RIVAL_COINS = 25;
-/** Street Race length (m) */
-export const RACE_DISTANCE = 5000;
 /** Knockout: distance between elimination gates (m) */
 export const KNOCKOUT_GATE = 1000;
-/** number of AI opponents in the race modes */
-export const RACER_COUNT = 5;
-/** garage coins by finishing place (1st..6th) */
-export const PLACE_COINS = [220, 140, 95, 60, 40, 25];
 
-export const isRaceMode = (m: GameMode): boolean => m === 'race' || m === 'knockout';
+export type RaceModeId = 'race' | 'knockout' | 'duel';
+
+export interface RaceSetup {
+  /** AI opponents */
+  racers: number;
+  /** race length in metres (Infinity = until eliminated / last one standing) */
+  distance: number;
+  /** AI pace relative to the player's car */
+  pace: number;
+  /** civilian traffic on the road? */
+  traffic: boolean;
+  /** garage coins by finishing place (1st, 2nd, ...) */
+  placeCoins: number[];
+}
+
+export const RACE_SETUP: Record<RaceModeId, RaceSetup> = {
+  // competitors only: an eight-car street race
+  race: { racers: 7, distance: 5000, pace: 0.965, traffic: false, placeCoins: [260, 170, 120, 85, 60, 45, 35, 25] },
+  knockout: { racers: 5, distance: Infinity, pace: 0.93, traffic: true, placeCoins: [240, 150, 100, 65, 45, 30] },
+  duel: { racers: 1, distance: 3000, pace: 0.945, traffic: false, placeCoins: [300, 50] },
+};
+
+export const isRaceMode = (m: GameMode): m is RaceModeId => m === 'race' || m === 'knockout' || m === 'duel';
 
 export interface RunResult {
   mode: GameMode;
@@ -42,6 +58,8 @@ export interface RunResult {
   maxChain: number;
   checkpoints: number;
   reason: 'wrecked' | 'timeup' | 'finished' | 'eliminated';
+  /** race modes: final running order */
+  order?: Array<{ name: string; color: string; me: boolean; out: boolean }>;
 }
 
 /** Score, combo chain, lives / timer and difficulty for a single race. */
@@ -84,6 +102,7 @@ export class Run {
   trafficParams(cap: number): TrafficParams {
     const d = this.difficulty;
     const race = isRaceMode(this.mode);
+    if (race && !RACE_SETUP[this.mode as RaceModeId].traffic) return { count: 0, minV: 20, maxV: 30, laneChange: 0, heavyBias: 0 };
     return {
       count: Math.round(lerp(race ? 7 : 10, race ? cap * 0.65 : cap, d)),
       minV: lerp(17, 25, d),
@@ -147,6 +166,7 @@ export class Run {
   /** Overtaking an AI racer. */
   onRacerPass(): number {
     this.racersPassed++;
+    this.overtakes++;
     const pts = Math.round(400 * this.multiplier);
     this.score += pts;
     this.bump(2);
@@ -182,8 +202,9 @@ export class Run {
   result(reason: RunResult['reason']): RunResult {
     const scoreCoins = Math.floor(this.score / SCORE_PER_COIN);
     const rivalCoins = this.rivals * RIVAL_COINS;
-    const field = isRaceMode(this.mode) ? RACER_COUNT + 1 : 0;
-    const placeCoins = this.place > 0 ? PLACE_COINS[Math.min(PLACE_COINS.length - 1, this.place - 1)] : 0;
+    const setup = isRaceMode(this.mode) ? RACE_SETUP[this.mode] : null;
+    const field = setup ? setup.racers + 1 : 0;
+    const placeCoins = setup && this.place > 0 ? setup.placeCoins[Math.min(setup.placeCoins.length - 1, this.place - 1)] : 0;
     return {
       mode: this.mode,
       score: Math.floor(this.score),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Save, defaultSave, sanitize, type StorageLike } from '../src/game/Save';
+import { UPGRADE_MAX, carById, carPhysics, upgradeCost } from '../src/game/cars';
 
 class MemStorage implements StorageLike {
   map = new Map<string, string>();
@@ -73,5 +74,42 @@ describe('save data', () => {
     s.reset();
     expect(s.data.coins).toBe(0);
     expect(s.data.settings.muted).toBe(true);
+  });
+});
+
+describe('garage upgrades', () => {
+  it('buys levels up to the cap, charging coins, only for owned cars', () => {
+    const save = new Save(null);
+    save.data.coins = 100000;
+    expect(save.upgrade('apex', 'engine')).toBe(false); // not owned
+    const start = save.data.coins;
+    expect(save.upgrade('vortex', 'engine')).toBe(true);
+    expect(save.data.coins).toBe(start - upgradeCost(carById('vortex'), 0));
+    expect(save.upgrade('vortex', 'engine')).toBe(true);
+    expect(save.upgrade('vortex', 'engine')).toBe(true);
+    expect(save.upgrade('vortex', 'engine')).toBe(false); // maxed
+    expect(save.upgradesOf('vortex')).toEqual({ engine: UPGRADE_MAX, nitro: 0, handling: 0 });
+  });
+
+  it('refuses when coins are short', () => {
+    const save = new Save(null);
+    save.data.coins = 10;
+    expect(save.upgrade('vortex', 'nitro')).toBe(false);
+    expect(save.data.coins).toBe(10);
+  });
+
+  it('sanitizes stored levels', () => {
+    const d = sanitize({ upgrades: { vortex: { engine: 9, nitro: -2, handling: 'x' }, bogus: { engine: 1 } } });
+    expect(d.upgrades.vortex).toEqual({ engine: UPGRADE_MAX, nitro: 0, handling: 0 });
+    expect(d.upgrades.bogus).toBeUndefined();
+  });
+
+  it('upgrades make the car faster and grippier', () => {
+    const base = carPhysics(carById('vortex'));
+    const up = carPhysics(carById('vortex'), { engine: 3, nitro: 3, handling: 3 });
+    expect(up.vmax).toBeGreaterThan(base.vmax * 1.06);
+    expect(up.accel).toBeGreaterThan(base.accel);
+    expect(up.nitroSeconds).toBeGreaterThan(base.nitroSeconds);
+    expect(up.grip).toBeGreaterThan(base.grip);
   });
 });

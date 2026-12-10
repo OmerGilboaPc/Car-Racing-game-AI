@@ -1,7 +1,10 @@
 import { Group, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { Racers, type RacerContext } from '../src/game/Racers';
-import { RACE_DISTANCE, RACER_COUNT, Run } from '../src/game/Run';
+import { RACE_SETUP, Run } from '../src/game/Run';
+
+const RACER_COUNT = RACE_SETUP.knockout.racers;
+const RACE_DISTANCE = RACE_SETUP.race.distance;
 import { Traffic, type TrafficParams } from '../src/game/Traffic';
 import type { CarModel } from '../src/vehicles/CarBuilder';
 import { ROAD_HALF, Track, laneX } from '../src/world/Track';
@@ -57,7 +60,7 @@ describe('AI racers', () => {
       // the "player" cruises at 88% of top speed in the far-left lane
       const vmax = 75;
       let ps = 60;
-      const ctx: RacerContext = { traffic: traffic.cars, playerS: ps, playerX: laneX(0), playerV: 0, playerVmax: vmax, go: true, finishS, difficulty: 0.4 };
+      const ctx: RacerContext = { traffic: traffic.cars, playerS: ps, playerX: laneX(0), playerV: 0, playerVmax: vmax, go: true, finishS, difficulty: 0.4, pace: RACE_SETUP.knockout.pace };
       let overlaps = 0;
       const dt = 1 / 60;
       for (let i = 0; i < 60 * 150; i++) {
@@ -95,9 +98,12 @@ describe('AI racers', () => {
     const win = new Run('race', 0);
     win.place = 1;
     const last = new Run('race', 0);
-    last.place = 6;
+    last.place = 8;
     expect(win.result('finished').placeCoins).toBeGreaterThan(last.result('finished').placeCoins);
-    expect(win.result('finished').field).toBe(RACER_COUNT + 1);
+    expect(win.result('finished').field).toBe(RACE_SETUP.race.racers + 1);
+    const duel = new Run('duel', 0);
+    duel.place = 1;
+    expect(duel.result('finished').field).toBe(2);
   });
 
   it('a crash in a race never ends it', () => {

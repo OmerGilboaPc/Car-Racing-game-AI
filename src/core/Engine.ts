@@ -1,11 +1,18 @@
 import {
   ACESFilmicToneMapping,
+  HalfFloatType,
   PCFShadowMap,
   PerspectiveCamera,
   Scene,
   SRGBColorSpace,
+  Vector2,
+  WebGLRenderTarget,
   WebGLRenderer,
 } from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { installFogChunks } from '../world/fog';
 
 export type QualityLevel = 'low' | 'medium' | 'high';
@@ -18,12 +25,16 @@ export interface QualityConfig {
   physicalPaint: boolean;
   anisotropy: number;
   trafficCap: number;
+  /** HDR bloom post-processing (light glow); 0 = off, otherwise the bloom buffer scale */
+  bloom: number;
+  /** MSAA samples of the HDR render target when post-processing is on */
+  msaa: number;
 }
 
 export const QUALITY: Record<QualityLevel, QualityConfig> = {
-  low: { level: 'low', pixelRatioCap: 1, drawDistance: 460, shadows: false, physicalPaint: false, anisotropy: 2, trafficCap: 18 },
-  medium: { level: 'medium', pixelRatioCap: 1.6, drawDistance: 600, shadows: false, physicalPaint: true, anisotropy: 4, trafficCap: 22 },
-  high: { level: 'high', pixelRatioCap: 2, drawDistance: 760, shadows: true, physicalPaint: true, anisotropy: 8, trafficCap: 26 },
+  low: { level: 'low', pixelRatioCap: 1, drawDistance: 460, shadows: false, physicalPaint: false, anisotropy: 2, trafficCap: 18, bloom: 0, msaa: 0 },
+  medium: { level: 'medium', pixelRatioCap: 1.6, drawDistance: 600, shadows: false, physicalPaint: true, anisotropy: 4, trafficCap: 22, bloom: 0.35, msaa: 2 },
+  high: { level: 'high', pixelRatioCap: 2, drawDistance: 760, shadows: true, physicalPaint: true, anisotropy: 8, trafficCap: 26, bloom: 0.5, msaa: 4 },
 };
 
 export const isTouchDevice = (): boolean =>
@@ -44,6 +55,10 @@ export class Engine {
   /** dynamic resolution multiplier (0.55..1) applied on top of the device pixel ratio cap */
   renderScale = 1;
   private onResizeCbs: Array<() => void> = [];
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  /** bloom strength set by the atmosphere (night glows more than midday) */
+  bloomStrength = 0.6;
 
   constructor(canvas: HTMLCanvasElement) {
     installFogChunks();
@@ -77,7 +92,41 @@ export class Engine {
     this.quality = q;
     this.renderer.shadowMap.enabled = q.shadows;
     this.renderScale = 1;
+    this.setupPost();
     this.resize();
+  }
+
+  /** (Re)build the post-processing chain: HDR scene -> bloom -> tone mapping + sRGB. */
+  private setupPost(): void {
+    this.composer?.dispose();
+    this.bloomPass?.dispose();
+    this.composer = null;
+    this.bloomPass = null;
+    const q = this.quality;
+    if (!q.bloom || !this.renderer.capabilities.isWebGL2) return;
+    const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: q.msaa });
+    const composer = new EffectComposer(this.renderer, target);
+    composer.addPass(new RenderPass(this.scene, this.camera));
+    // threshold ~1 in linear HDR: only real light sources (lamps, tail lights, neon, the sun) glow
+    const bloom = new UnrealBloomPass(new Vector2(1, 1), this.bloomStrength, 0.55, 0.92);
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+    this.composer = composer;
+    this.bloomPass = bloom;
+  }
+
+  setBloom(strength: number): void {
+    this.bloomStrength = strength;
+    if (this.bloomPass) this.bloomPass.strength = strength;
+  }
+
+  private sizePost(): void {
+    if (!this.composer || !this.bloomPass) return;
+    this.composer.setPixelRatio(this.pixelRatio);
+    this.composer.setSize(this.width, this.height);
+    // bloom is soft, so render it at a fraction of the screen resolution
+    const k = this.pixelRatio * this.quality.bloom;
+    this.bloomPass.setSize(Math.max(1, Math.round(this.width * k)), Math.max(1, Math.round(this.height * k)));
   }
 
   get pixelRatio(): number {
@@ -91,6 +140,7 @@ export class Engine {
     this.renderScale = clamped;
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);
+    this.sizePost();
     for (const cb of this.onResizeCbs) cb();
   }
 
@@ -103,6 +153,7 @@ export class Engine {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.sizePost();
     for (const cb of this.onResizeCbs) cb();
   }
 
@@ -112,6 +163,7 @@ export class Engine {
   }
 
   render(): void {
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 }

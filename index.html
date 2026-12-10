@@ -17,6 +17,7 @@
   </head>
   <body>
     <canvas id="game" aria-label="Street Rush game view"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
 
     <div id="ui">
       <!-- damage / transition overlays -->
@@ -70,6 +71,24 @@
           <div class="chip coins"><i class="coin-ico"></i><span class="coins-val">0</span></div>
         </div>
         <div class="mode-cards">
+          <button class="mode-card" data-mode="race">
+            <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M5 2h2v20H5zM8 3h12l-2.5 4.5L20 12H8z" /></svg></div>
+            <h3>STREET RACE</h3>
+            <p>Eight cars, no traffic: just you and seven AI drivers over 5 km. Finish first.</p>
+            <div class="mode-best">BEST <b id="mode-best-race">–</b></div>
+          </button>
+          <button class="mode-card" data-mode="duel">
+            <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M3 3h4l7 7-1.4 1.4L6 4.8V7L4.6 8.4 3 6.8zm18 0v3.8l-1.6 1.6L18 7V4.8l-6.6 6.6L10 10l7-7zM8.5 13.5l2 2-4.1 4.1 1.4 1.4-1.4 1.4-2.1-2.1L2.9 21.7 1.5 20.3l1.4-1.4L.8 16.8l1.4-1.4 1.4 1.4zm7 0 4.1 4.1 1.4-1.4 1.4 1.4-2.1 2.1 1.4 1.4-1.4 1.4-1.4-1.4-2.1 2.1-1.4-1.4 1.4-1.4-4.1-4.1z" /></svg></div>
+            <h3>DUEL</h3>
+            <p>One on one against a top driver over 3 km of empty road. Slipstream, nitro, nerve.</p>
+            <div class="mode-best">BEST <b id="mode-best-duel">–</b></div>
+          </button>
+          <button class="mode-card" data-mode="knockout">
+            <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5zm-3.2 6.4L12 11.6l3.2-3.2 1.4 1.4-3.2 3.2 3.2 3.2-1.4 1.4-3.2-3.2-3.2 3.2-1.4-1.4 3.2-3.2-3.2-3.2z" /></svg></div>
+            <h3>KNOCKOUT</h3>
+            <p>Every kilometre a gate closes behind the field. Last car through is out. Be the last one standing.</p>
+            <div class="mode-best">BEST <b id="mode-best-ko">–</b></div>
+          </button>
           <button class="mode-card" data-mode="endless">
             <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M18.6 6.6c-1.6 0-3 .8-4.4 2.1L12 10.9 9.8 8.7C8.4 7.4 7 6.6 5.4 6.6 2.9 6.6 1 8.6 1 12s1.9 5.4 4.4 5.4c1.6 0 3-.8 4.4-2.1L12 13.1l2.2 2.2c1.4 1.3 2.8 2.1 4.4 2.1 2.5 0 4.4-2 4.4-5.4s-1.9-5.4-4.4-5.4zM8.4 13.9c-1 .9-2 1.5-3 1.5-1.3 0-2.4-1.1-2.4-3.4s1.1-3.4 2.4-3.4c1 0 2 .6 3 1.5l2.2 1.9zm10.2 1.5c-1 0-2-.6-3-1.5L13.4 12l2.2-1.9c1-.9 2-1.5 3-1.5 1.3 0 2.4 1.1 2.4 3.4s-1.1 3.4-2.4 3.4z" /></svg></div>
             <h3>ENDLESS</h3>
@@ -82,18 +101,15 @@
             <p>Beat the clock. Every checkpoint gate adds time, crashes cost seconds. How far can you push it?</p>
             <div class="mode-best">BEST <b id="mode-best-ta">0</b></div>
           </button>
-          <button class="mode-card" data-mode="race">
-            <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M5 2h2v20H5zM8 3h12l-2.5 4.5L20 12H8z" /></svg></div>
-            <h3>STREET RACE</h3>
-            <p>You against five AI drivers over 5 km of open traffic. Draft, dodge and finish first.</p>
-            <div class="mode-best">BEST <b id="mode-best-race">–</b></div>
-          </button>
-          <button class="mode-card" data-mode="knockout">
-            <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5zm-3.2 6.4L12 11.6l3.2-3.2 1.4 1.4-3.2 3.2 3.2 3.2-1.4 1.4-3.2-3.2-3.2 3.2-1.4-1.4 3.2-3.2-3.2-3.2z" /></svg></div>
-            <h3>KNOCKOUT</h3>
-            <p>Every kilometre a gate closes behind the field. Last car through is out. Be the last one standing.</p>
-            <div class="mode-best">BEST <b id="mode-best-ko">–</b></div>
-          </button>
+        </div>
+        <div class="track-bar">
+          <button class="icon-btn" id="btn-track-prev" aria-label="Previous track"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+          <div class="track-info">
+            <label>TRACK</label>
+            <b id="track-name">SUNSET COAST</b>
+            <span id="track-tag">Palm-lined seafront</span>
+          </div>
+          <button class="icon-btn" id="btn-track-next" aria-label="Next track"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg></button>
         </div>
       </section>
 
@@ -114,12 +130,19 @@
             <div class="garage-dots" id="garage-dots"></div>
           </div>
           <div class="garage-stats">
-            <div class="stat"><label>TOP SPEED</label><div class="bar"><i id="stat-speed"></i></div><b id="stat-speed-val">250</b></div>
-            <div class="stat"><label>ACCEL</label><div class="bar"><i id="stat-accel"></i></div><b id="stat-accel-val">5</b></div>
-            <div class="stat"><label>HANDLING</label><div class="bar"><i id="stat-handling"></i></div><b id="stat-handling-val">5</b></div>
-            <div class="stat"><label>NITRO</label><div class="bar"><i id="stat-nitro"></i></div><b id="stat-nitro-val">5</b></div>
+            <div class="stat"><label>TOP SPEED</label><div class="bar"><em id="stat-speed-up"></em><i id="stat-speed"></i></div><b id="stat-speed-val">250</b></div>
+            <div class="stat"><label>ACCEL</label><div class="bar"><em id="stat-accel-up"></em><i id="stat-accel"></i></div><b id="stat-accel-val">5</b></div>
+            <div class="stat"><label>HANDLING</label><div class="bar"><em id="stat-handling-up"></em><i id="stat-handling"></i></div><b id="stat-handling-val">5</b></div>
+            <div class="stat"><label>NITRO</label><div class="bar"><em id="stat-nitro-up"></em><i id="stat-nitro"></i></div><b id="stat-nitro-val">5</b></div>
           </div>
-          <button class="btn primary garage-action" id="btn-car-action">SELECTED</button>
+          <div class="garage-buy">
+            <div class="upgrades" id="garage-upgrades">
+              <button class="upg" data-upg="engine"><span class="upg-name">ENGINE</span><span class="pips"></span><span class="upg-cost"></span></button>
+              <button class="upg" data-upg="nitro"><span class="upg-name">NITRO</span><span class="pips"></span><span class="upg-cost"></span></button>
+              <button class="upg" data-upg="handling"><span class="upg-name">GRIP</span><span class="pips"></span><span class="upg-cost"></span></button>
+            </div>
+            <button class="btn primary garage-action" id="btn-car-action">SELECTED</button>
+          </div>
         </div>
       </section>
 
@@ -138,6 +161,7 @@
           <div class="hud-center">
             <div class="race-pos hidden" id="hud-pos"><b>P6</b><span>/6</span></div>
             <div class="togo hidden" id="hud-togo">5.0 km TO GO</div>
+            <div class="race-bar hidden" id="hud-racebar"><i class="flag"></i></div>
             <div class="hearts" id="hud-hearts"><i></i><i></i><i></i></div>
             <div class="timer hidden" id="hud-timer">45.0</div>
             <div class="checkpoint-dist hidden" id="hud-cp">CHECKPOINT 1200 m</div>
@@ -200,6 +224,7 @@
             <div><label id="over-rivals-label">RIVALS</label><b id="over-rivals">0</b></div>
             <div><label>BEST CHAIN</label><b id="over-chain">0</b></div>
           </div>
+          <ol class="over-order hidden" id="over-order"></ol>
           <div class="over-coins"><i class="coin-ico"></i>+<span id="over-coins">0</span> <small id="over-coins-detail"></small></div>
           <div class="over-buttons">
             <button class="btn primary" id="btn-again">RACE AGAIN</button>
@@ -231,7 +256,7 @@
             </div>
             <div class="row">Time of day
               <div class="seg" id="set-atmosphere">
-                <button data-v="sunset">SUNSET</button><button data-v="night">NIGHT</button><button data-v="day">DAY</button>
+                <button data-v="auto">TRACK</button><button data-v="sunset">SUNSET</button><button data-v="night">NIGHT</button><button data-v="day">DAY</button><button data-v="dawn">DAWN</button>
               </div>
             </div>
             <label class="row toggle">Battery saver (30 FPS)<input type="checkbox" id="set-battery" /><i></i></label>

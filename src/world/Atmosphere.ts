@@ -1,6 +1,7 @@
 import { Color, Vector3 } from 'three';
 
-export type AtmosphereId = 'sunset' | 'night' | 'day';
+export type AtmosphereId = 'sunset' | 'night' | 'day' | 'dawn';
+export const ATMOSPHERE_IDS: readonly AtmosphereId[] = ['sunset', 'night', 'day', 'dawn'];
 
 export interface AtmospherePreset {
   id: AtmosphereId;
@@ -130,5 +131,35 @@ export const ATMOSPHERES: Record<AtmosphereId, AtmospherePreset> = {
     skyline: new Color('#8ea6c6'),
     skylineLights: 0,
     headlights: false,
+  },
+  dawn: {
+    id: 'dawn',
+    label: 'Blue Dawn',
+    zenith: new Color('#1b2f63'),
+    mid: new Color('#6f86c0'),
+    fog: new Color('#a7a9cf'),
+    sunFog: new Color('#ffc6b0'),
+    sunFogAmt: 0.85,
+    sunDir: dir(28, 6),
+    sunColor: new Color('#ffcfb8'),
+    sunIntensity: 1.9,
+    sunDisc: new Color('#fff3e8'),
+    sunGlow: 0.85,
+    hemiSky: new Color('#9fb2ee'),
+    hemiGround: new Color('#5c5068'),
+    hemiIntensity: 1.3,
+    fogNear: 70,
+    fogFar: 600,
+    windowGlow: 0.6,
+    lampGlow: 0.55,
+    exposure: 1.02,
+    cloud: new Color('#55618f'),
+    cloudLit: new Color('#ffb9a8'),
+    cloudAmt: 0.7,
+    stars: 0.05,
+    waterDeep: new Color('#1b3157'),
+    skyline: new Color('#4f5a86'),
+    skylineLights: 0.35,
+    headlights: true,
   },
 };

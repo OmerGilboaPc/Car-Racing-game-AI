@@ -2,12 +2,14 @@ import type { AudioEngine, Sfx } from '../audio/AudioEngine';
 import { isTouchDevice } from '../core/Engine';
 import type { Input } from '../core/Input';
 import { formatInt } from '../core/math';
-import { CARS, carById } from '../game/cars';
+import { CARS, UPGRADE_KINDS, UPGRADE_MAX, carById, upgradeCost, upgradedSpec, type UpgradeKind } from '../game/cars';
 import type { Game, GameHooks, GameState, Hud, PopupKind } from '../game/Game';
 import type { RunResult } from '../game/Run';
 import { GAME_MODES, type GameMode, type Save } from '../game/Save';
+import { TRACKS } from '../world/Track';
 
-const MODE_NAMES: Record<GameMode, string> = { endless: 'ENDLESS', timeattack: 'TIME ATTACK', race: 'STREET RACE', knockout: 'KNOCKOUT' };
+const MODE_NAMES: Record<GameMode, string> = { endless: 'ENDLESS', timeattack: 'TIME ATTACK', race: 'STREET RACE', knockout: 'KNOCKOUT', duel: 'DUEL' };
+const isRace = (m: GameMode): m is 'race' | 'knockout' | 'duel' => m === 'race' || m === 'knockout' || m === 'duel';
 import type { AtmosphereId } from '../world/Atmosphere';
 
 type BaseScreen = 'loading' | 'menu' | 'mode' | 'garage' | 'hud';
@@ -47,6 +49,7 @@ export class UI implements GameHooks {
     hudPos: $('hud-pos'),
     hudTogo: $('hud-togo'),
     hudStandings: $('hud-standings'),
+    hudRaceBar: $('hud-racebar'),
     hudFps: $('hud-fps'),
     speedo: $('speedo'),
     arc: $('speedo-arc'),
@@ -217,14 +220,14 @@ export class UI implements GameHooks {
       wrecked: 'WRECKED',
       timeup: "TIME'S UP",
       eliminated: 'KNOCKED OUT',
-      finished: r.place === 1 ? (r.mode === 'knockout' ? 'LAST ONE STANDING' : 'WINNER!') : `FINISHED P${r.place}`,
+      finished: r.place === 1 ? (r.mode === 'knockout' ? 'LAST ONE STANDING' : r.mode === 'duel' ? 'DUEL WON!' : 'WINNER!') : r.mode === 'duel' ? 'DUEL LOST' : `FINISHED P${r.place}`,
     };
     $('over-title').textContent = titles[r.reason];
     $('over-title').classList.toggle('win', r.reason === 'finished' && r.place === 1);
     $('over-score').textContent = formatInt(r.score);
     $('over-best').classList.toggle('hidden', !best);
-    const race = r.mode === 'race' || r.mode === 'knockout';
-    const bestPlace = race ? this.save.data.bestPlace[r.mode as 'race' | 'knockout'] : 0;
+    const race = isRace(r.mode);
+    const bestPlace = isRace(r.mode) ? this.save.data.bestPlace[r.mode] : 0;
     $('over-sub').textContent = race
       ? `${MODE_NAMES[r.mode]} · ${r.place > 0 ? `P${r.place} OF ${r.field}` : ''} · BEST ${bestPlace ? `P${bestPlace}` : '–'}`
       : `${MODE_NAMES[r.mode]} · BEST ${formatInt(this.save.data.best[r.mode])}`;
@@ -240,6 +243,16 @@ export class UI implements GameHooks {
     if (r.rivalCoins > 0) parts.push(`${formatInt(r.rivalCoins)} rivals`);
     if (r.placeCoins > 0) parts.push(`${formatInt(r.placeCoins)} for P${r.place}`);
     $('over-coins-detail').textContent = `(${parts.join(' + ')})`;
+    const order = $('over-order');
+    order.innerHTML = '';
+    order.classList.toggle('hidden', !r.order);
+    for (const [i, o] of (r.order ?? []).entries()) {
+      const li = document.createElement('li');
+      li.className = (o.me ? 'me ' : '') + (o.out ? 'out' : '');
+      li.innerHTML = `<em>${i + 1}</em><i style="background:${o.color}"></i><span></span>`;
+      li.querySelector('span')!.textContent = o.name;
+      order.appendChild(li);
+    }
     this.open('over');
     if (best) window.setTimeout(() => this.sfx('unlock'), 500);
     this.refreshMenu();
@@ -254,7 +267,7 @@ export class UI implements GameHooks {
     this.popupEls.length = 0;
     const mode = this.game.mode;
     const ta = mode === 'timeattack';
-    const race = mode === 'race' || mode === 'knockout';
+    const race = isRace(mode);
     this.el.hudHearts.classList.toggle('hidden', mode !== 'endless');
     this.el.hudTimer.classList.toggle('hidden', !ta);
     this.el.hudCp.classList.toggle('hidden', !ta);
@@ -263,6 +276,9 @@ export class UI implements GameHooks {
     this.el.hudStandings.classList.toggle('hidden', !race);
     this.el.hudStandings.innerHTML = '';
     this.standingRows.length = 0;
+    this.el.hudRaceBar.classList.toggle('hidden', !race || mode === 'knockout');
+    for (const d of this.raceDots) d.remove();
+    this.raceDots.length = 0;
   }
 
   private set(key: string, value: string | number | boolean, apply: () => void): void {
@@ -289,7 +305,7 @@ export class UI implements GameHooks {
     const speed = Math.round(h.speed);
     this.set('speed', speed, () => {
       e.hudSpeed.textContent = String(speed);
-      const frac = Math.min(1, h.speed / 360);
+      const frac = Math.min(1, h.speed / 380);
       e.arc.style.strokeDashoffset = String(ARC_LEN * (1 - frac));
     });
     this.set('gear', h.gear, () => (e.hudGear.textContent = speed < 1 ? 'N' : String(h.gear)));
@@ -304,7 +320,7 @@ export class UI implements GameHooks {
         const hs = e.hudHearts.children;
         for (let i = 0; i < hs.length; i++) hs[i].classList.toggle('lost', i >= h.hearts);
       });
-    } else if (h.mode === 'race' || h.mode === 'knockout') {
+    } else if (isRace(h.mode)) {
       this.updateRaceHud(h);
     } else {
       const t = h.timeLeft.toFixed(1);
@@ -327,6 +343,7 @@ export class UI implements GameHooks {
     }
   }
 
+  private raceDots: HTMLElement[] = [];
   private standingRows: Array<{ li: HTMLElement; dot: HTMLElement; name: HTMLElement; gap: HTMLElement }> = [];
 
   private updateRaceHud(h: Hud): void {
@@ -337,11 +354,31 @@ export class UI implements GameHooks {
       e.hudPos.classList.toggle('lead', h.position === 1);
     });
     const togo = h.togo >= 1000 ? `${(h.togo / 1000).toFixed(1)} km` : `${Math.round(h.togo / 10) * 10} m`;
-    const label = h.mode === 'race' ? `${togo} TO GO` : h.danger ? `LAST! GATE IN ${togo}` : `GATE IN ${togo}`;
+    const label = h.mode !== 'knockout' ? `${togo} TO GO` : h.danger ? `LAST! GATE IN ${togo}` : `GATE IN ${togo}`;
     this.set('togo', label, () => {
       e.hudTogo.textContent = label;
       e.hudTogo.classList.toggle('danger', h.danger);
     });
+    // progress bar: one dot per car along the race distance
+    if (h.mode !== 'knockout') {
+      while (this.raceDots.length < h.standings.length) {
+        const dot = document.createElement('b');
+        e.hudRaceBar.appendChild(dot);
+        this.raceDots.push(dot);
+      }
+      for (let i = 0; i < this.raceDots.length; i++) {
+        const d = h.standings[i];
+        const dot = this.raceDots[i];
+        if (!d) continue;
+        const left = `${(d.f * 100).toFixed(1)}%`;
+        if (dot.style.left !== left) dot.style.left = left;
+        if (dot.dataset.c !== d.color) {
+          dot.dataset.c = d.color;
+          dot.style.background = d.color;
+        }
+        dot.classList.toggle('me', d.me);
+      }
+    }
     // standings: build rows lazily, then update text only when it changes
     while (this.standingRows.length < h.standings.length) {
       const li = document.createElement('li');
@@ -383,7 +420,9 @@ export class UI implements GameHooks {
     $('mode-best-ta').textContent = formatInt(d.best.timeattack);
     $('mode-best-race').textContent = d.bestPlace.race ? `P${d.bestPlace.race}` : '–';
     $('mode-best-ko').textContent = d.bestPlace.knockout ? `P${d.bestPlace.knockout}` : '–';
+    $('mode-best-duel').textContent = d.bestPlace.duel === 1 ? 'WON' : d.bestPlace.duel ? 'LOST' : '–';
     $('menu-wins').textContent = formatInt(d.wins);
+    this.renderTrack();
     $('menu-car-name').textContent = carById(d.selected).name;
   }
 
@@ -394,14 +433,47 @@ export class UI implements GameHooks {
     $('garage-name').textContent = car.name;
     $('garage-tag').textContent = car.tagline;
     const pct = (v: number): string => `${Math.round(Math.max(0.06, Math.min(1, v)) * 100)}%`;
-    $('stat-speed').style.width = pct((car.topSpeed - 210) / 140);
-    $('stat-speed-val').textContent = String(car.topSpeed);
-    $('stat-accel').style.width = pct(car.accel);
-    $('stat-accel-val').textContent = (car.accel * 10).toFixed(1);
-    $('stat-handling').style.width = pct(car.handling);
-    $('stat-handling-val').textContent = (car.handling * 10).toFixed(1);
-    $('stat-nitro').style.width = pct(car.nitro);
-    $('stat-nitro-val').textContent = `${(3 + 4 * car.nitro).toFixed(1)}s`;
+    const owned = this.save.isUnlocked(car.id);
+    const lv = this.save.upgradesOf(car.id);
+    const up = upgradedSpec(car, lv);
+    const bar = (id: string, base: number, boosted: number, label: string): void => {
+      $(`stat-${id}`).style.width = pct(base);
+      $(`stat-${id}-up`).style.width = pct(boosted);
+      $(`stat-${id}-val`).textContent = label;
+    };
+    bar('speed', (car.topSpeed - 210) / 160, (up.topSpeed - 210) / 160, String(up.topSpeed));
+    bar('accel', car.accel, up.accel, (up.accel * 10).toFixed(1));
+    bar('handling', car.handling, up.handling, (up.handling * 10).toFixed(1));
+    bar('nitro', car.nitro / 1.25, up.nitro / 1.25, `${(3 + 4 * up.nitro).toFixed(1)}s`);
+    const ups = $('garage-upgrades');
+    ups.classList.toggle('locked', !owned);
+    for (const b of Array.from(ups.querySelectorAll<HTMLButtonElement>('.upg'))) {
+      const kind = b.dataset.upg as UpgradeKind;
+      const level = lv[kind];
+      const pips = b.querySelector('.pips') as HTMLElement;
+      pips.innerHTML = '';
+      for (let i = 0; i < UPGRADE_MAX; i++) {
+        const p = document.createElement('i');
+        if (i < level) p.className = 'on';
+        pips.appendChild(p);
+      }
+      const cost = b.querySelector('.upg-cost') as HTMLElement;
+      cost.innerHTML = '';
+      const maxed = level >= UPGRADE_MAX;
+      b.classList.toggle('maxed', maxed);
+      if (maxed) {
+        cost.textContent = 'MAX';
+        b.disabled = true;
+      } else {
+        const price = upgradeCost(car, level);
+        const ico = document.createElement('i');
+        ico.className = 'coin-ico';
+        const n = document.createElement('span');
+        n.textContent = formatInt(price);
+        cost.append(ico, n);
+        b.disabled = !owned || d.coins < price;
+      }
+    }
     const dots = $('garage-dots');
     dots.innerHTML = '';
     CARS.forEach((c, i) => {
@@ -459,6 +531,19 @@ export class UI implements GameHooks {
     } else this.sfx('confirm');
     this.save.select(car.id);
     this.game.selectCar(car.id);
+    this.renderGarage();
+  }
+
+  private buyUpgrade(kind: UpgradeKind): void {
+    const car = CARS[this.garageIndex];
+    if (!this.save.upgrade(car.id, kind)) {
+      this.sfx('error');
+      return;
+    }
+    this.sfx('unlock');
+    const names: Record<UpgradeKind, string> = { engine: 'Engine', nitro: 'Nitro', handling: 'Grip' };
+    this.toast(`${names[kind]} upgraded to level ${this.save.upgradesOf(car.id)[kind]}`);
+    if (car.id === this.save.data.selected) this.game.refreshCar();
     this.renderGarage();
   }
 
@@ -554,6 +639,8 @@ export class UI implements GameHooks {
     click('btn-garage', () => this.openGarage());
     click('btn-settings', () => this.openSettings(null));
     click('btn-mode-back', () => this.setBase('menu'), 'back');
+    click('btn-track-prev', () => this.trackNav(-1), 'ui');
+    click('btn-track-next', () => this.trackNav(1), 'ui');
     for (const card of Array.from(document.querySelectorAll<HTMLElement>('.mode-card'))) {
       card.addEventListener('click', () => this.startRace(card.dataset.mode as GameMode));
     }
@@ -568,6 +655,10 @@ export class UI implements GameHooks {
     click('btn-car-prev', () => this.garageNav(-1), null);
     click('btn-car-next', () => this.garageNav(1), null);
     click('btn-car-action', () => this.garageAction(), null);
+    for (const k of UPGRADE_KINDS) {
+      const b = document.querySelector<HTMLButtonElement>(`.upg[data-upg="${k}"]`);
+      b?.addEventListener('click', () => this.buyUpgrade(k));
+    }
     click('btn-pause', () => this.game.pause());
     click('btn-resume', () => {
       this.close('pause');
@@ -637,6 +728,22 @@ export class UI implements GameHooks {
     });
   }
 
+  private trackNav(dir: number): void {
+    const i = TRACKS.findIndex((t) => t.id === this.save.data.track);
+    const t = TRACKS[(i + dir + TRACKS.length) % TRACKS.length];
+    this.save.data.track = t.id;
+    this.save.persist();
+    this.game.setTrack(t.id);
+    this.renderTrack();
+  }
+
+  private renderTrack(): void {
+    const t = TRACKS.find((x) => x.id === this.save.data.track) ?? TRACKS[0];
+    $('track-name').textContent = t.name;
+    $('track-tag').textContent = t.tagline;
+    $('screen-mode').dataset.track = t.id;
+  }
+
   private focusMode(): void {
     const card = document.querySelector<HTMLElement>(`.mode-card[data-mode="${this.save.data.mode}"]`);
     card?.focus();
@@ -688,8 +795,8 @@ export class UI implements GameHooks {
       this.toast(`Graphics: ${v === 'auto' ? `auto (${this.game.qualityLevel})` : v}`);
     });
     seg('set-atmosphere', (v) => {
-      s.atmosphere = v as AtmosphereId;
-      this.game.setAtmosphere(s.atmosphere);
+      s.atmosphere = v as 'auto' | AtmosphereId;
+      this.game.applyAtmosphere();
     });
   }
 

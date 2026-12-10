@@ -1,9 +1,11 @@
-import type { AtmosphereId } from '../world/Atmosphere';
+import { ATMOSPHERE_IDS, type AtmosphereId } from '../world/Atmosphere';
+import { TRACKS, type TrackId } from '../world/Track';
 import type { QualityLevel } from '../core/Engine';
+import { CARS, UPGRADE_KINDS, UPGRADE_MAX, carById, noUpgrades, upgradeCost, type UpgradeKind, type UpgradeLevels } from './cars';
 
-export type GameMode = 'endless' | 'timeattack' | 'race' | 'knockout';
-export const GAME_MODES: readonly GameMode[] = ['endless', 'timeattack', 'race', 'knockout'];
-export type RaceMode = 'race' | 'knockout';
+export type GameMode = 'endless' | 'timeattack' | 'race' | 'knockout' | 'duel';
+export const GAME_MODES: readonly GameMode[] = ['race', 'duel', 'knockout', 'endless', 'timeattack'];
+export type RaceMode = 'race' | 'knockout' | 'duel';
 
 export interface Settings {
   master: number;
@@ -14,7 +16,8 @@ export interface Settings {
   autoThrottle: boolean;
   shake: boolean;
   showFps: boolean;
-  atmosphere: AtmosphereId;
+  /** 'auto' = each track's own time of day */
+  atmosphere: 'auto' | AtmosphereId;
   battery: boolean;
 }
 
@@ -27,6 +30,9 @@ export interface SaveData {
   best: Record<GameMode, number>;
   /** best finishing place in the race modes (0 = never finished) */
   bestPlace: Record<RaceMode, number>;
+  track: TrackId;
+  /** garage upgrade levels per car id */
+  upgrades: Record<string, UpgradeLevels>;
   wins: number;
   bestDistance: number;
   totalRaces: number;
@@ -45,7 +51,7 @@ export const defaultSettings = (): Settings => ({
   autoThrottle: false,
   shake: true,
   showFps: false,
-  atmosphere: 'sunset',
+  atmosphere: 'auto',
   battery: false,
 });
 
@@ -55,8 +61,10 @@ export const defaultSave = (): SaveData => ({
   unlocked: ['vortex'],
   selected: 'vortex',
   mode: 'endless',
-  best: { endless: 0, timeattack: 0, race: 0, knockout: 0 },
-  bestPlace: { race: 0, knockout: 0 },
+  best: { endless: 0, timeattack: 0, race: 0, knockout: 0, duel: 0 },
+  bestPlace: { race: 0, knockout: 0, duel: 0 },
+  track: 'coast',
+  upgrades: {},
   wins: 0,
   bestDistance: 0,
   totalRaces: 0,
@@ -79,10 +87,19 @@ export function sanitize(raw: unknown): SaveData {
     for (const m of GAME_MODES) d.best[m] = Math.floor(num((r.best as Partial<Record<GameMode, unknown>>)[m], 0));
   }
   if (r.bestPlace && typeof r.bestPlace === 'object') {
-    d.bestPlace.race = Math.floor(num(r.bestPlace.race, 0, 0, 6));
-    d.bestPlace.knockout = Math.floor(num(r.bestPlace.knockout, 0, 0, 6));
+    for (const m of ['race', 'knockout', 'duel'] as const) d.bestPlace[m] = Math.floor(num((r.bestPlace as Partial<Record<RaceMode, unknown>>)[m], 0, 0, 8));
+  }
+  if (r.upgrades && typeof r.upgrades === 'object') {
+    for (const c of CARS) {
+      const u = (r.upgrades as Record<string, Partial<Record<UpgradeKind, unknown>>>)[c.id];
+      if (!u || typeof u !== 'object') continue;
+      const lv = noUpgrades();
+      for (const k of UPGRADE_KINDS) lv[k] = Math.floor(num(u[k], 0, 0, UPGRADE_MAX));
+      d.upgrades[c.id] = lv;
+    }
   }
   d.wins = Math.floor(num(r.wins, 0));
+  if (typeof r.track === 'string' && TRACKS.some((t) => t.id === r.track)) d.track = r.track;
   d.bestDistance = num(r.bestDistance, 0);
   d.totalRaces = Math.floor(num(r.totalRaces, 0));
   d.totalCoins = Math.floor(num(r.totalCoins, 0));
@@ -97,7 +114,7 @@ export function sanitize(raw: unknown): SaveData {
     d.settings.shake = s.shake !== false;
     d.settings.showFps = !!s.showFps;
     d.settings.battery = !!s.battery;
-    if (s.atmosphere === 'sunset' || s.atmosphere === 'night' || s.atmosphere === 'day') d.settings.atmosphere = s.atmosphere;
+    if (s.atmosphere === 'auto' || ATMOSPHERE_IDS.includes(s.atmosphere as AtmosphereId)) d.settings.atmosphere = s.atmosphere as 'auto' | AtmosphereId;
   }
   return d;
 }
@@ -149,6 +166,24 @@ export class Save {
     return this.data.unlocked.includes(id);
   }
 
+  upgradesOf(id: string): UpgradeLevels {
+    return { ...noUpgrades(), ...this.data.upgrades[id] };
+  }
+
+  /** Buy the next level of an upgrade for an owned car. */
+  upgrade(id: string, kind: UpgradeKind): boolean {
+    if (!this.isUnlocked(id)) return false;
+    const lv = this.upgradesOf(id);
+    if (lv[kind] >= UPGRADE_MAX) return false;
+    const cost = upgradeCost(carById(id), lv[kind]);
+    if (this.data.coins < cost) return false;
+    this.data.coins -= cost;
+    lv[kind]++;
+    this.data.upgrades[id] = lv;
+    this.persist();
+    return true;
+  }
+
   /** Try to buy a car; returns true on success. */
   unlock(id: string, price: number): boolean {
     if (this.isUnlocked(id)) return true;
@@ -168,7 +203,7 @@ export class Save {
   /** Record a finished run; returns true if it is a new best. */
   recordRun(mode: GameMode, score: number, coins: number, distance: number, place = 0): boolean {
     const d = this.data;
-    if (place > 0 && (mode === 'race' || mode === 'knockout')) {
+    if (place > 0 && (mode === 'race' || mode === 'knockout' || mode === 'duel')) {
       if (place === 1) d.wins += 1;
       const isBestPlace = d.bestPlace[mode] === 0 || place < d.bestPlace[mode];
       if (isBestPlace) d.bestPlace[mode] = place;

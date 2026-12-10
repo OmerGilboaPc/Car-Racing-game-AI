@@ -37,6 +37,81 @@ export class Frame {
 
 const CAP = 2048;
 
+export type TrackId = 'coast' | 'downtown' | 'harbor' | 'dawn';
+
+/** A selectable "track": how the endless highway is generated and lit. */
+export interface TrackProfile {
+  id: TrackId;
+  name: string;
+  tagline: string;
+  /** default time of day */
+  atmosphere: 'sunset' | 'night' | 'day' | 'dawn';
+  /** curvature multiplier (higher = twistier) */
+  curve: number;
+  /** share of sections that are straight */
+  straights: number;
+  /** hill amplitude multiplier */
+  hills: number;
+  /** section length multipliers by biome [coast, downtown, bridge] */
+  lengths: [number, number, number];
+  /** biome that follows each biome: [biome, weight] pairs */
+  next: Record<Biome, Array<[Biome, number]>>;
+  first: Biome;
+}
+
+export const TRACKS: TrackProfile[] = [
+  {
+    id: 'coast',
+    name: 'SUNSET COAST',
+    tagline: 'Palm-lined seafront, downtown towers and the bay bridge',
+    atmosphere: 'sunset',
+    curve: 1,
+    straights: 0.32,
+    hills: 1,
+    lengths: [1, 1, 1],
+    next: { [Biome.Coast]: [[Biome.Bridge, 1], [Biome.Downtown, 1]], [Biome.Downtown]: [[Biome.Coast, 1]], [Biome.Bridge]: [[Biome.Coast, 3], [Biome.Downtown, 1]] },
+    first: Biome.Coast,
+  },
+  {
+    id: 'downtown',
+    name: 'NEON DOWNTOWN',
+    tagline: 'Tight, twisting canyons of glass and neon at midnight',
+    atmosphere: 'night',
+    curve: 1.35,
+    straights: 0.2,
+    hills: 0.6,
+    lengths: [0.45, 1.8, 0.6],
+    next: { [Biome.Coast]: [[Biome.Downtown, 1]], [Biome.Downtown]: [[Biome.Downtown, 2], [Biome.Coast, 1], [Biome.Bridge, 0.5]], [Biome.Bridge]: [[Biome.Downtown, 1]] },
+    first: Biome.Downtown,
+  },
+  {
+    id: 'harbor',
+    name: 'HARBOR BRIDGES',
+    tagline: 'Long sweeping spans high over the bay in full daylight',
+    atmosphere: 'day',
+    curve: 0.8,
+    straights: 0.45,
+    hills: 1.4,
+    lengths: [0.7, 0.6, 1.7],
+    next: { [Biome.Coast]: [[Biome.Bridge, 3], [Biome.Downtown, 1]], [Biome.Downtown]: [[Biome.Bridge, 1], [Biome.Coast, 1]], [Biome.Bridge]: [[Biome.Coast, 1], [Biome.Bridge, 1]] },
+    first: Biome.Bridge,
+  },
+  {
+    id: 'dawn',
+    name: 'DAWN RIDGE',
+    tagline: 'Rolling hills and fast esses along the coast at first light',
+    atmosphere: 'dawn',
+    curve: 1.6,
+    straights: 0.15,
+    hills: 2.1,
+    lengths: [1.4, 0.7, 0.8],
+    next: { [Biome.Coast]: [[Biome.Coast, 1], [Biome.Bridge, 1], [Biome.Downtown, 0.6]], [Biome.Downtown]: [[Biome.Coast, 1]], [Biome.Bridge]: [[Biome.Coast, 1]] },
+    first: Biome.Coast,
+  },
+];
+
+export const trackById = (id: string): TrackProfile => TRACKS.find((t) => t.id === id) ?? TRACKS[0];
+
 /**
  * An endless, procedurally generated highway.
  *
@@ -73,12 +148,14 @@ export class Track {
   private gNextBiome: Biome = Biome.Downtown;
   private hillPhase1 = 0;
   private hillPhase2 = 0;
+  profile: TrackProfile = TRACKS[0];
 
-  constructor(seed = 1) {
-    this.reset(seed);
+  constructor(seed = 1, profile: TrackProfile = TRACKS[0]) {
+    this.reset(seed, profile);
   }
 
-  reset(seed: number): void {
+  reset(seed: number, profile: TrackProfile = this.profile): void {
+    this.profile = profile;
     this.rng.seed(seed);
     this.last = -1;
     this.gHeading = 0;
@@ -89,9 +166,9 @@ export class Track {
     this.gCurv = 0;
     this.gTargetCurv = 0;
     this.gSectionLeft = 260; // start with a straight run-up
-    this.gBiome = Biome.Coast;
-    this.gBiomeLeft = 1100;
-    this.gNextBiome = this.rng.chance(0.5) ? Biome.Bridge : Biome.Downtown;
+    this.gBiome = profile.first;
+    this.gBiomeLeft = 1100 * profile.lengths[profile.first];
+    this.gNextBiome = this.pickNext(profile.first);
     this.hillPhase1 = this.rng.range(0, Math.PI * 2);
     this.hillPhase2 = this.rng.range(0, Math.PI * 2);
     // Generate a little bit behind zero so negative s queries stay valid.
@@ -111,17 +188,19 @@ export class Track {
   private nextCurveSection(): void {
     const rng = this.rng;
     const bridge = this.gBiome === Biome.Bridge;
-    if (rng.chance(bridge ? 0.55 : 0.32)) {
+    if (rng.chance(bridge ? Math.max(0.55, this.profile.straights) : this.profile.straights)) {
       this.gTargetCurv = 0;
       this.gSectionLeft = rng.range(120, 300);
       return;
     }
-    let mag = rng.range(1 / 900, 1 / 330);
+    let mag = rng.range(1 / 900, 1 / 330) * this.profile.curve;
     if (bridge) mag *= 0.45;
-    let len = rng.range(140, 380);
+    let len = rng.range(140, 380) / Math.sqrt(this.profile.curve);
     const h = this.gHeading;
     let dir = h > 0.3 ? -1 : h < -0.3 ? 1 : rng.sign();
-    const limit = 0.62;
+    // curvature ramps in and out gradually, which overshoots the planned
+    // heading; leave room for that so twisty tracks stay bounded too
+    const limit = Math.max(0.25, 0.79 - (mag * mag) / (2 * 2.6e-5));
     let end = h + dir * mag * len;
     if (Math.abs(end) > limit) {
       // shorten the section so heading stays bounded, or flip direction
@@ -138,7 +217,23 @@ export class Track {
     this.gSectionLeft = len;
   }
 
+  private pickNext(b: Biome): Biome {
+    const opts = this.profile.next[b];
+    let total = 0;
+    for (const [, w] of opts) total += w;
+    let r = this.rng.next() * total;
+    for (const [nb, w] of opts) {
+      if (r < w) return nb;
+      r -= w;
+    }
+    return opts[0][0];
+  }
+
   private biomeLength(b: Biome): number {
+    return this.baseBiomeLength(b) * this.profile.lengths[b];
+  }
+
+  private baseBiomeLength(b: Biome): number {
     switch (b) {
       case Biome.Coast:
         return this.rng.range(900, 1400);
@@ -152,19 +247,13 @@ export class Track {
   private advanceBiome(): void {
     this.gBiome = this.gNextBiome;
     this.gBiomeLeft = this.biomeLength(this.gBiome);
-    if (this.gBiome === Biome.Coast) {
-      this.gNextBiome = this.rng.chance(0.5) ? Biome.Bridge : Biome.Downtown;
-    } else if (this.gBiome === Biome.Bridge) {
-      this.gNextBiome = this.rng.chance(0.75) ? Biome.Coast : Biome.Downtown;
-    } else {
-      this.gNextBiome = Biome.Coast;
-    }
+    this.gNextBiome = this.pickNext(this.gBiome);
   }
 
   private elevationTarget(s: number): number {
     // Look ahead so the road starts climbing before a bridge begins.
     const b = this.gBiomeLeft < 140 ? this.gNextBiome : this.gBiome;
-    const hills = 2.6 * Math.sin(s / 260 + this.hillPhase1) + 1.3 * Math.sin(s / 113 + this.hillPhase2);
+    const hills = (2.6 * Math.sin(s / 260 + this.hillPhase1) + 1.3 * Math.sin(s / 113 + this.hillPhase2)) * this.profile.hills;
     switch (b) {
       case Biome.Bridge:
         return 15 + 1.5 * Math.sin(s / 400 + this.hillPhase2);
@@ -187,7 +276,13 @@ export class Track {
       this.gBiomeLeft -= SEG;
       if (this.gBiomeLeft <= 0) this.advanceBiome();
 
-      this.gCurv = approach(this.gCurv, this.gTargetCurv, SEG * 2.6e-5);
+      // safety: never let the road swing past ~40 degrees from the coast line
+      let ramp = 2.6e-5;
+      if (Math.abs(this.gHeading) > 0.5 && Math.sign(this.gCurv) === Math.sign(this.gHeading) && this.gCurv !== 0) {
+        this.gTargetCurv = 0;
+        ramp *= 4;
+      }
+      this.gCurv = approach(this.gCurv, this.gTargetCurv, SEG * ramp);
       this.gHeading += this.gCurv * SEG;
       this.gX += Math.sin(this.gHeading) * SEG;
       this.gZ -= Math.cos(this.gHeading) * SEG;
