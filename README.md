@@ -28,15 +28,23 @@ enabled, see [Deployment](#deploying-to-github-pages)).
   leans and looks into the turn, tyre smoke and tyre squeal all respond to how hard you corner.
 - **Traffic AI** that follows the car ahead, signals before changing lanes and never forms an
   unpassable wall. Six civilian vehicle types are drawn with GPU instancing.
-- **Rival racers** appear about every 2 km. Overtake one for a big bonus.
+- **Rival racers** appear about every 2 km in Endless and Time Attack. Overtake one for a big bonus.
+- **Slipstream.** Tuck in 4–30 m behind any car for extra top speed and a slow nitro refill.
 - **Nitro** with exhaust flames, speed lines, a wider field of view and camera shake.
   **Boost pads** and **nitro canisters** sit on the road.
 - **Scoring:** points for distance, overtakes and near misses, and a combo chain that builds a
   multiplier of up to x5. After every run you earn garage coins: 1 per 300 points, plus 25 for
   each rival you beat.
-- **Two modes:**
+- **Four modes:**
   - **Endless.** You have 3 lives and the traffic thickens as you go.
   - **Time Attack.** Checkpoint gates add time and crashes cost 3 seconds.
+  - **Street Race.** You against five AI drivers over 5 km of traffic. Finish first to win.
+    Coins are paid by finishing place.
+  - **Knockout.** A gate closes every kilometre and the last car through it is out. Be the last
+    one standing.
+- **AI racers** (BLAZE, NOVA, RONIN, VIPER and KITE) pick lanes through traffic, slipstream,
+  use nitro on clear road and lean on you door to door. The field is tuned to your car's top
+  speed, so every car in the garage can win. A live standings board shows the gaps.
 - **Garage.** Browse, unlock and select cars. Progress is saved in `localStorage`.
 - **Procedural audio** through the Web Audio API: an engine synth per car with gear shifts,
   wind, nitro hiss, tyre squeal, barrier scrape, crashes, UI sounds and a synthwave soundtrack.

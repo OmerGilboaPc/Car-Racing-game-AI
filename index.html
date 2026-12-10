@@ -51,6 +51,7 @@
           <div class="menu-best">
             <div><label>ENDLESS BEST</label><b id="menu-best-endless">0</b></div>
             <div><label>TIME ATTACK BEST</label><b id="menu-best-ta">0</b></div>
+            <div><label>RACE WINS</label><b id="menu-wins">0</b></div>
           </div>
         </div>
         <div class="menu-car">
@@ -80,6 +81,18 @@
             <h3>TIME ATTACK</h3>
             <p>Beat the clock. Every checkpoint gate adds time, crashes cost seconds. How far can you push it?</p>
             <div class="mode-best">BEST <b id="mode-best-ta">0</b></div>
+          </button>
+          <button class="mode-card" data-mode="race">
+            <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M5 2h2v20H5zM8 3h12l-2.5 4.5L20 12H8z" /></svg></div>
+            <h3>STREET RACE</h3>
+            <p>You against five AI drivers over 5 km of open traffic. Draft, dodge and finish first.</p>
+            <div class="mode-best">BEST <b id="mode-best-race">–</b></div>
+          </button>
+          <button class="mode-card" data-mode="knockout">
+            <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5zm-3.2 6.4L12 11.6l3.2-3.2 1.4 1.4-3.2 3.2 3.2 3.2-1.4 1.4-3.2-3.2-3.2 3.2-1.4-1.4 3.2-3.2-3.2-3.2z" /></svg></div>
+            <h3>KNOCKOUT</h3>
+            <p>Every kilometre a gate closes behind the field. Last car through is out. Be the last one standing.</p>
+            <div class="mode-best">BEST <b id="mode-best-ko">–</b></div>
           </button>
         </div>
       </section>
@@ -120,8 +133,11 @@
               <div class="chain"><i id="hud-chain"></i></div>
             </div>
             <div class="hud-dist" id="hud-dist">0.0 km</div>
+            <ol class="standings hidden" id="hud-standings"></ol>
           </div>
           <div class="hud-center">
+            <div class="race-pos hidden" id="hud-pos"><b>P6</b><span>/6</span></div>
+            <div class="togo hidden" id="hud-togo">5.0 km TO GO</div>
             <div class="hearts" id="hud-hearts"><i></i><i></i><i></i></div>
             <div class="timer hidden" id="hud-timer">45.0</div>
             <div class="checkpoint-dist hidden" id="hud-cp">CHECKPOINT 1200 m</div>
@@ -181,7 +197,7 @@
             <div><label>TOP SPEED</label><b id="over-speed">0</b></div>
             <div><label>OVERTAKES</label><b id="over-overtakes">0</b></div>
             <div><label>NEAR MISSES</label><b id="over-near">0</b></div>
-            <div><label>RIVALS</label><b id="over-rivals">0</b></div>
+            <div><label id="over-rivals-label">RIVALS</label><b id="over-rivals">0</b></div>
             <div><label>BEST CHAIN</label><b id="over-chain">0</b></div>
           </div>
           <div class="over-coins"><i class="coin-ico"></i>+<span id="over-coins">0</span> <small id="over-coins-detail"></small></div>

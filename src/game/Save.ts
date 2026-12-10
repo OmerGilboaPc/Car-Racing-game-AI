@@ -1,7 +1,9 @@
 import type { AtmosphereId } from '../world/Atmosphere';
 import type { QualityLevel } from '../core/Engine';
 
-export type GameMode = 'endless' | 'timeattack';
+export type GameMode = 'endless' | 'timeattack' | 'race' | 'knockout';
+export const GAME_MODES: readonly GameMode[] = ['endless', 'timeattack', 'race', 'knockout'];
+export type RaceMode = 'race' | 'knockout';
 
 export interface Settings {
   master: number;
@@ -23,6 +25,9 @@ export interface SaveData {
   selected: string;
   mode: GameMode;
   best: Record<GameMode, number>;
+  /** best finishing place in the race modes (0 = never finished) */
+  bestPlace: Record<RaceMode, number>;
+  wins: number;
   bestDistance: number;
   totalRaces: number;
   totalCoins: number;
@@ -50,7 +55,9 @@ export const defaultSave = (): SaveData => ({
   unlocked: ['vortex'],
   selected: 'vortex',
   mode: 'endless',
-  best: { endless: 0, timeattack: 0 },
+  best: { endless: 0, timeattack: 0, race: 0, knockout: 0 },
+  bestPlace: { race: 0, knockout: 0 },
+  wins: 0,
   bestDistance: 0,
   totalRaces: 0,
   totalCoins: 0,
@@ -67,11 +74,15 @@ export function sanitize(raw: unknown): SaveData {
   d.coins = Math.floor(num(r.coins, 0));
   if (Array.isArray(r.unlocked)) d.unlocked = Array.from(new Set(['vortex', ...r.unlocked.filter((x) => typeof x === 'string')]));
   if (typeof r.selected === 'string' && d.unlocked.includes(r.selected)) d.selected = r.selected;
-  if (r.mode === 'endless' || r.mode === 'timeattack') d.mode = r.mode;
+  if (typeof r.mode === 'string' && GAME_MODES.includes(r.mode)) d.mode = r.mode;
   if (r.best && typeof r.best === 'object') {
-    d.best.endless = Math.floor(num(r.best.endless, 0));
-    d.best.timeattack = Math.floor(num(r.best.timeattack, 0));
+    for (const m of GAME_MODES) d.best[m] = Math.floor(num((r.best as Partial<Record<GameMode, unknown>>)[m], 0));
   }
+  if (r.bestPlace && typeof r.bestPlace === 'object') {
+    d.bestPlace.race = Math.floor(num(r.bestPlace.race, 0, 0, 6));
+    d.bestPlace.knockout = Math.floor(num(r.bestPlace.knockout, 0, 0, 6));
+  }
+  d.wins = Math.floor(num(r.wins, 0));
   d.bestDistance = num(r.bestDistance, 0);
   d.totalRaces = Math.floor(num(r.totalRaces, 0));
   d.totalCoins = Math.floor(num(r.totalCoins, 0));
@@ -155,8 +166,13 @@ export class Save {
   }
 
   /** Record a finished run; returns true if it is a new best. */
-  recordRun(mode: GameMode, score: number, coins: number, distance: number): boolean {
+  recordRun(mode: GameMode, score: number, coins: number, distance: number, place = 0): boolean {
     const d = this.data;
+    if (place > 0 && (mode === 'race' || mode === 'knockout')) {
+      if (place === 1) d.wins += 1;
+      const isBestPlace = d.bestPlace[mode] === 0 || place < d.bestPlace[mode];
+      if (isBestPlace) d.bestPlace[mode] = place;
+    }
     d.coins += coins;
     d.totalCoins += coins;
     d.totalRaces += 1;

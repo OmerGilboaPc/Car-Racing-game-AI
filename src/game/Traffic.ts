@@ -61,6 +61,14 @@ export class TrafficCar {
   yieldT = 0;
 }
 
+/** Something on the road that traffic must respect but does not own (AI racers). */
+export interface Obstacle {
+  s: number;
+  x: number;
+  v: number;
+  halfL: number;
+}
+
 export interface TrafficParams {
   count: number;
   minV: number;
@@ -94,6 +102,8 @@ export class Traffic {
   private tmp = new Vector3();
   private time = 0;
   rival: TrafficCar | null = null;
+  /** extra road users (AI racers) that traffic yields to and won't cut up */
+  obstacles: Obstacle[] = [];
   private rivalModels: CarModel[] = [];
   private rivalModel: CarModel | null = null;
   readonly passEvents: PassEvent[] = [];
@@ -198,6 +208,10 @@ export class Traffic {
       if (!c.active || c === except) continue;
       if (Math.abs(c.x - lx) > 2.6 && Math.abs(laneX(c.targetLane) - lx) > 0.5) continue;
       if (c.s > s - behind - c.halfL && c.s < s + ahead + c.halfL) return false;
+    }
+    for (const o of this.obstacles) {
+      if (Math.abs(o.x - lx) > 2.6) continue;
+      if (o.s > s - behind - o.halfL && o.s < s + ahead + o.halfL) return false;
     }
     return true;
   }
@@ -333,6 +347,14 @@ export class Traffic {
     for (const o of this.cars) {
       if (!o.active || o === c || o.knocked) continue;
       if (Math.abs(o.x - c.x) > 2.4) continue;
+      const d = o.s - o.halfL - (c.s + c.halfL);
+      if (d > -1 && d < gap) {
+        gap = d;
+        v = o.v;
+      }
+    }
+    for (const o of this.obstacles) {
+      if (Math.abs(o.x - c.x) > 2.2) continue;
       const d = o.s - o.halfL - (c.s + c.halfL);
       if (d > -1 && d < gap) {
         gap = d;

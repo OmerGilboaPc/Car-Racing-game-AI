@@ -40,6 +40,8 @@ export class PlayerSim {
   skid = 0;
   /** how long the wheel has been held hard over in one direction (s) */
   private steerHold = 0;
+  /** 0..1 slipstream strength (set by the game when tucked in behind a car) */
+  draft = 0;
   /** extra top-speed factor driven by game mode / difficulty */
   speedScale = 1;
   private canStartNitro = true;
@@ -65,12 +67,14 @@ export class PlayerSim {
     this.slip = 0;
     this.skid = 0;
     this.steerHold = 0;
+    this.draft = 0;
   }
 
   get topSpeed(): number {
     let top = this.phys.vmax * this.speedScale;
     if (this.nitroActive) top *= 1.22;
     if (this.boostTimer > 0) top *= 1.12;
+    top *= 1 + 0.07 * this.draft;
     return top;
   }
 
@@ -106,6 +110,7 @@ export class PlayerSim {
       const r = this.v / top;
       a = r < 1 ? p.accel * Math.max(0.06, 1 - Math.pow(r, 2.2)) : -(this.v - top) * 0.9;
       if (this.nitroActive) a += 11 * Math.max(0, 1 - Math.pow(this.v / top, 4));
+      a += 3 * this.draft * Math.max(0, 1 - r);
     } else {
       a = -(1.6 + 0.00042 * this.v * this.v);
       if (this.v > top) a -= (this.v - top) * 0.9;
