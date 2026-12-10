@@ -8,7 +8,6 @@ import {
   Euler,
   Group,
   InstancedMesh,
-  LatheGeometry,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -19,7 +18,6 @@ import {
   SphereGeometry,
   UniformsLib,
   UniformsUtils,
-  Vector2,
   Vector3,
 } from 'three';
 import { Rng } from '../core/math';
@@ -31,14 +29,13 @@ import { Frame, LANES, ROAD_HALF, Track, laneX } from '../world/Track';
 const ZERO = new Matrix4().makeScale(0, 0, 0);
 
 export const enum PickupKind {
-  Coin = 0,
-  Nitro = 1,
-  Boost = 2,
+  Nitro = 0,
+  Boost = 1,
 }
 
 class Item {
   active = false;
-  kind: PickupKind = PickupKind.Coin;
+  kind: PickupKind = PickupKind.Nitro;
   s = 0;
   x = 0;
   collected = 0; // >0 while playing the collect animation
@@ -52,19 +49,16 @@ export interface PickupEvent {
   z: number;
 }
 
-const COIN_CAP = 64;
 const NITRO_CAP = 4;
 const BOOST_CAP = 4;
 
-/** Coins, nitro canisters, boost pads and time-attack checkpoint gates. */
+/** Nitro canisters, boost pads and time-attack checkpoint gates. */
 export class Pickups {
   readonly group = new Group();
-  readonly glows = new GlowPoints(COIN_CAP + NITRO_CAP + 8);
+  readonly glows = new GlowPoints(NITRO_CAP + 4);
   readonly events: PickupEvent[] = [];
-  private coins: Item[] = [];
   private nitros: Item[] = [];
   private boosts: Item[] = [];
-  private coinMesh: InstancedMesh;
   private nitroMesh: InstancedMesh;
   private boostMesh: InstancedMesh;
   private boostMat: ShaderMaterial;
@@ -79,28 +73,10 @@ export class Pickups {
   private p = new Vector3();
   private sc = new Vector3(1, 1, 1);
   private time = 0;
-  nitroChance = 0.16;
-  boostChance = 0.18;
+  /** share of spawns that are nitro canisters (the rest are boost pads) */
+  nitroShare = 0.42;
 
   constructor(private track: Track) {
-    // ---- coin
-    const prof = [
-      new Vector2(0.0, 0.05),
-      new Vector2(0.31, 0.05),
-      new Vector2(0.44, 0.07),
-      new Vector2(0.47, 0.0),
-      new Vector2(0.44, -0.07),
-      new Vector2(0.31, -0.05),
-      new Vector2(0.0, -0.05),
-    ];
-    const coinG = new LatheGeometry(prof, 18);
-    coinG.rotateX(Math.PI / 2);
-    const coinMat = patchMaterial(
-      new MeshStandardMaterial({ color: new Color('#ffc53a'), metalness: 1, roughness: 0.26, emissive: new Color('#8a5a00'), emissiveIntensity: 0.75 }),
-      undefined,
-      'coin',
-    );
-    this.coinMesh = new InstancedMesh(coinG, coinMat, COIN_CAP);
     // ---- nitro canister
     const body = new CylinderGeometry(0.26, 0.26, 0.8, 16);
     const capT = new SphereGeometry(0.26, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -156,13 +132,12 @@ export class Pickups {
     });
     this.boostMesh = new InstancedMesh(padG, this.boostMat, BOOST_CAP);
 
-    for (const im of [this.coinMesh, this.nitroMesh, this.boostMesh]) {
+    for (const im of [this.nitroMesh, this.boostMesh]) {
       im.instanceMatrix.setUsage(DynamicDrawUsage);
       im.frustumCulled = false;
       for (let i = 0; i < im.count; i++) im.setMatrixAt(i, ZERO);
       this.group.add(im);
     }
-    for (let i = 0; i < COIN_CAP; i++) this.coins.push(new Item());
     for (let i = 0; i < NITRO_CAP; i++) this.nitros.push(new Item());
     for (let i = 0; i < BOOST_CAP; i++) this.boosts.push(new Item());
 
@@ -202,7 +177,7 @@ export class Pickups {
 
   reset(seed: number, startS: number): void {
     this.rng.seed(seed);
-    for (const list of [this.coins, this.nitros, this.boosts]) for (const it of list) it.active = false;
+    for (const list of [this.nitros, this.boosts]) for (const it of list) it.active = false;
     this.nextS = startS + 120;
     this.gateS[0] = this.gateS[1] = -1;
     for (const g of this.gates) g.visible = false;
@@ -218,69 +193,28 @@ export class Pickups {
     return null;
   }
 
-  private spawnPattern(s: number): number {
+  private spawn(s: number): void {
     const rng = this.rng;
-    const r = rng.next();
-    if (r < this.nitroChance) {
-      const it = this.alloc(this.nitros);
-      if (it) {
-        it.active = true;
-        it.kind = PickupKind.Nitro;
-        it.s = s;
-        it.x = laneX(rng.int(0, LANES - 1));
-        it.collected = 0;
-        it.phase = rng.range(0, 6);
-      }
-      return 60;
-    }
-    if (r < this.nitroChance + this.boostChance) {
-      const it = this.alloc(this.boosts);
-      if (it) {
-        it.active = true;
-        it.kind = PickupKind.Boost;
-        it.s = s;
-        it.x = laneX(rng.int(0, LANES - 1));
-        it.collected = 0;
-      }
-      return 50;
-    }
-    // coin patterns
-    const kind = rng.int(0, 2);
-    const n = rng.int(6, 10);
-    const spacing = 7.5;
-    let lane = rng.int(0, LANES - 1);
-    const lane2 = Math.max(0, Math.min(LANES - 1, lane + (lane < 2 ? 1 : -1)));
-    for (let i = 0; i < n; i++) {
-      const it = this.alloc(this.coins);
-      if (!it) break;
-      let x = laneX(lane);
-      if (kind === 1) {
-        // smooth lane switch in the middle of the line
-        const t = Math.min(1, Math.max(0, (i - n * 0.3) / (n * 0.4)));
-        x = laneX(lane) + (laneX(lane2) - laneX(lane)) * (t * t * (3 - 2 * t));
-      } else if (kind === 2) {
-        x = laneX(lane) + Math.sin(i * 0.7) * 1.2;
-      }
-      it.active = true;
-      it.kind = PickupKind.Coin;
-      it.s = s + i * spacing;
-      it.x = x;
-      it.collected = 0;
-      it.phase = i * 0.35;
-    }
-    if (kind === 1) lane = lane2;
-    return n * spacing;
+    const nitro = rng.next() < this.nitroShare;
+    const it = this.alloc(nitro ? this.nitros : this.boosts);
+    if (!it) return;
+    it.active = true;
+    it.kind = nitro ? PickupKind.Nitro : PickupKind.Boost;
+    it.s = s;
+    it.x = laneX(rng.int(0, LANES - 1));
+    it.collected = 0;
+    it.phase = rng.range(0, 6);
   }
 
-  /** Spawn new patterns ahead of the player and collect overlapping items. */
+  /** Spawn pickups ahead of the player and collect overlapping items. */
   update(dt: number, playerS: number, playerX: number, halfW: number, spawning: boolean): void {
     this.time += dt;
     this.events.length = 0;
     if (spawning) {
       let guard = 0;
       while (this.nextS < playerS + 520 && guard++ < 4) {
-        const used = this.spawnPattern(this.nextS);
-        this.nextS += used + this.rng.range(90, 200);
+        this.spawn(this.nextS);
+        this.nextS += this.rng.range(240, 430);
       }
     } else if (this.nextS < playerS + 120) {
       this.nextS = playerS + 160;
@@ -299,17 +233,12 @@ export class Pickups {
           continue;
         }
         if (Math.abs(it.s - playerS) < ds && Math.abs(it.x - playerX) < dx + halfW) {
-          if (it.kind === PickupKind.Boost) {
-            it.collected = 0.0001;
-          } else {
-            it.collected = 0.0001;
-          }
+          it.collected = 0.0001;
           this.track.frameAt(it.s, F);
           this.events.push({ kind: it.kind, x: F.x + F.rx * it.x, y: F.y + 1, z: F.z + F.rz * it.x });
         }
       }
     };
-    check(this.coins, 2.4, 0.55);
     check(this.nitros, 2.4, 0.6);
     check(this.boosts, 3.8, 0.6);
   }
@@ -327,20 +256,6 @@ export class Pickups {
   render(): void {
     let g = 0;
     this.boostMat.uniforms.uTime.value = this.time;
-    let coinCount = 0;
-    for (let i = 0; i < this.coins.length; i++) {
-      const it = this.coins[i];
-      if (!it.active) {
-        this.coinMesh.setMatrixAt(i, ZERO);
-        continue;
-      }
-      coinCount = i + 1;
-      const c = it.collected;
-      const h = 1.0 + Math.sin(this.time * 3 + it.phase) * 0.12 + c * 6;
-      const scale = c > 0 ? Math.max(0, 1 - c * 2.2) : 1;
-      this.coinMesh.setMatrixAt(i, this.place(it.s, it.x, h, this.time * 3.2 + it.phase + c * 20, scale * 1.05));
-      if (c === 0) this.glows.set(g++, this.p.x, this.p.y, this.p.z, 0.55, 0.38, 0.05, 1.5);
-    }
     for (let i = 0; i < this.nitros.length; i++) {
       const it = this.nitros[i];
       if (!it.active || it.collected > 0) {
@@ -368,8 +283,6 @@ export class Pickups {
         gate.quaternion.copy(this.q);
       }
     }
-    this.coinMesh.count = Math.max(1, coinCount);
-    this.coinMesh.instanceMatrix.needsUpdate = true;
     this.nitroMesh.instanceMatrix.needsUpdate = true;
     this.boostMesh.instanceMatrix.needsUpdate = true;
     this.glows.setDrawCount(g);

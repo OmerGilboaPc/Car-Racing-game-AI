@@ -83,8 +83,9 @@ export class PlayerCar {
     this.prevV = sim.v;
 
     // body roll (lean out of turns), pitch (squat / dive) and a little road buzz
-    const curveAcc = F.curv * sim.v * sim.v;
-    this.roll = damp(this.roll, clamp(this.latAcc * 0.009 - curveAcc * 0.004, -0.065, 0.065), 7, dt);
+    // cornering force: yaw rate relative to the road plus the road's own curve
+    const corner = sim.v * sim.yawRate + F.curv * sim.v * sim.v * 0.4;
+    this.roll = damp(this.roll, clamp(corner * 0.0065 + this.latAcc * 0.003, -0.075, 0.075), 6, dt);
     this.pitch = damp(this.pitch, clamp(this.lonAcc * 0.0045, -0.05, 0.035), 6, dt);
     this.bounce += dt * (8 + sim.v * 0.3);
     const buzz = Math.sin(this.bounce) * 0.004 * Math.min(1, sim.v / 30) + (sim.scrape > 0 ? Math.sin(this.time * 70) * 0.006 : 0);
@@ -95,7 +96,7 @@ export class PlayerCar {
     const spinRate = sim.v / model.wheelR;
     for (const w of model.wheels) {
       w.spin.rotation.x += spinRate * dt;
-      if (w.front) w.pivot.rotation.y = -sim.steer * 0.32 * (1 - Math.min(0.6, sim.v / 120));
+      if (w.front) w.pivot.rotation.y = -sim.steer * (0.45 - 0.22 * Math.min(1, sim.v / 70));
     }
 
     // brake lights
@@ -192,13 +193,14 @@ export class PlayerCar {
       }
     }
 
-    // tyre smoke under hard braking or wheelspin at launch
+    // tyre smoke when cornering hard, braking hard or spinning the wheels at launch
     const launching = sim.v < 12 && sim.throttle > 0.8 && sim.accel > 6;
-    if ((sim.braking && sim.v > 18) || launching) {
+    const stress = launching ? 0.8 : sim.skid;
+    if (stress > 0.3) {
       const rx = Math.cos(this.yaw);
       const rz = Math.sin(this.yaw);
       for (let side = -1; side <= 1; side += 2) {
-        if (Math.random() > 0.55) continue;
+        if (Math.random() > stress * 0.7) continue;
         const bx = this.pos.x - this.fwd.x * model.halfL * 0.62 + rx * side * model.halfW * 0.8;
         const bz = this.pos.z - this.fwd.z * model.halfL * 0.62 + rz * side * model.halfW * 0.8;
         this.smoke.emit(
@@ -261,7 +263,7 @@ export class PlayerCar {
     }
   }
 
-  /** Little sparkle when collecting a coin / canister. */
+  /** Little sparkle when collecting a nitro canister. */
   sparkle(x: number, y: number, z: number, r: number, g: number, b: number, carV: number): void {
     for (let i = 0; i < 10; i++) {
       const a = Math.random() * Math.PI * 2;

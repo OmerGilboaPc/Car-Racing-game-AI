@@ -35,7 +35,6 @@ export class UI implements GameHooks {
     hudMult: $('hud-mult'),
     hudChain: $('hud-chain'),
     hudDist: $('hud-dist'),
-    hudCoins: $('hud-coins'),
     hudSpeed: $('hud-speed'),
     hudGear: $('hud-gear'),
     hudNitro: $('hud-nitro'),
@@ -208,13 +207,6 @@ export class UI implements GameHooks {
     }
   }
 
-  coin(): void {
-    const chip = this.el.hudCoins.parentElement!;
-    chip.classList.remove('bump');
-    void chip.offsetWidth;
-    chip.classList.add('bump');
-  }
-
   gameOver(r: RunResult, best: boolean, earned: number): void {
     $('over-title').textContent = r.reason === 'timeup' ? "TIME'S UP" : 'WRECKED';
     $('over-score').textContent = formatInt(r.score);
@@ -227,7 +219,7 @@ export class UI implements GameHooks {
     $('over-rivals').textContent = String(r.rivals);
     $('over-chain').textContent = `x${r.maxChain}`;
     $('over-coins').textContent = formatInt(earned);
-    $('over-coins-detail').textContent = `(${r.coins} collected + ${r.bonusCoins} score bonus)`;
+    $('over-coins-detail').textContent = r.rivalCoins > 0 ? `(${formatInt(r.scoreCoins)} score + ${formatInt(r.rivalCoins)} rivals)` : '(from score)';
     this.open('over');
     if (best) window.setTimeout(() => this.sfx('unlock'), 500);
     this.refreshMenu();
@@ -267,7 +259,6 @@ export class UI implements GameHooks {
     this.set('chain', chain, () => (e.hudChain.style.width = `${chain * 2}%`));
     const dist = (h.distance / 1000).toFixed(1);
     this.set('dist', dist, () => (e.hudDist.textContent = `${dist} km`));
-    this.set('coins', h.coins, () => (e.hudCoins.textContent = String(h.coins)));
     const speed = Math.round(h.speed);
     this.set('speed', speed, () => {
       e.hudSpeed.textContent = String(speed);

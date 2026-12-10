@@ -302,11 +302,6 @@ svg {
   color: #ffe6a8;
 }
 
-.chip.small {
-  font-size: clamp(12px, calc(var(--u) * 1.6), 16px);
-  padding: 4px 12px 4px 6px;
-}
-
 .coin-ico {
   display: inline-block;
   width: 1.25em;
@@ -317,16 +312,6 @@ svg {
     inset 0 0 0 2px rgba(255, 238, 170, 0.7),
     0 0 10px rgba(255, 190, 40, 0.6);
   flex: none;
-}
-
-.chip.bump {
-  animation: bump 0.25s ease;
-}
-
-@keyframes bump {
-  50% {
-    transform: scale(1.15);
-  }
 }
 
 .topbar {

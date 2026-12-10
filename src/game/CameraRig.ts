@@ -16,6 +16,8 @@ export interface CameraTarget {
   speed: number;
   nitro: boolean;
   boost: boolean;
+  /** smoothed steering input (-1..1) */
+  steer: number;
 }
 
 /**
@@ -38,6 +40,7 @@ export class CameraRig {
   private back = 6.4;
   private height = 2.3;
   private kick = 0;
+  private lean = 0;
   private look = new Vector3();
   private tmp = new Vector3();
   private initialized = false;
@@ -79,9 +82,11 @@ export class CameraRig {
     const py = this.y;
 
     if (this.mode === 'chase' || this.mode === 'intro') {
-      const targetYaw = t.roadYaw + wrapAngle(t.yaw - t.roadYaw) * 0.45;
-      this.yaw += wrapAngle(targetYaw - this.yaw) * (1 - Math.exp(-7 * dt));
-      this.lag = damp(this.lag, clamp(t.vx * 0.07, -0.9, 0.9), 4, dt);
+      // follow the road more than the car, so the car's own rotation reads on screen
+      const targetYaw = t.roadYaw + wrapAngle(t.yaw - t.roadYaw) * 0.22;
+      this.yaw += wrapAngle(targetYaw - this.yaw) * (1 - Math.exp(-5 * dt));
+      this.lag = damp(this.lag, clamp(t.vx * 0.06, -0.8, 0.8), 4, dt);
+      this.lean = damp(this.lean, t.steer * clamp(t.speed * 1.5, 0, 1), 4.5, dt);
       this.kick = Math.max(0, this.kick - dt * 1.6);
       const sp = t.speed;
       this.back = damp(this.back, 6.1 + sp * 1.2 + (t.nitro ? 0.9 : 0) + this.kick * 1.4, 3, dt);
@@ -96,7 +101,8 @@ export class CameraRig {
       let cx = px - fx * this.back - rx * this.lag;
       let cy = py + this.height;
       let cz = pz - fz * this.back - rz * this.lag;
-      this.look.set(px + fx * 7, py + 1.05, pz + fz * 7);
+      // look slightly into the turn
+      this.look.set(px + fx * 7 + rx * this.lean * 1.2, py + 1.05, pz + fz * 7 + rz * this.lean * 1.2);
 
       if (this.mode === 'intro') {
         // swing from a low front three-quarter view round to the chase position
@@ -150,6 +156,9 @@ export class CameraRig {
     }
     this.tmp.copy(this.look);
     cam.lookAt(this.tmp);
+    // bank gently into turns
+    if (this.mode === 'chase') cam.rotateZ(-this.lean * 0.04);
+    else this.lean = 0;
     if (Math.abs(cam.fov - fov) > 0.01) {
       cam.fov = fov;
       cam.updateProjectionMatrix();

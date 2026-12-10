@@ -2,7 +2,7 @@
 
 A fast, neon-lit 3D arcade racer that runs in the browser on iPhone, Android and desktop.
 Weave through coastal-city traffic at sunset, chain near misses for huge multipliers, hunt down
-rival racers, collect coins and unlock faster cars.
+rival racers, and earn coins to unlock faster cars.
 
 Built with **Three.js + TypeScript + Vite**. Every model, texture, sound and music track is
 generated procedurally in code. There are no downloaded assets, no backend, no accounts, and
@@ -23,19 +23,23 @@ enabled, see [Deployment](#deploying-to-github-pages)).
 - **6 detailed sports cars**, built from lofted body surfaces with real wheel arches, lights,
   spoilers, diffusers and spinning, steering wheels. Each car has its own acceleration, top speed,
   handling, nitro capacity and engine sound.
+- **Arcade handling.** The car yaws into a turn instead of sliding sideways. The rear steps out
+  a little at speed and the car straightens up by itself when you let go. Body roll, a camera that
+  leans and looks into the turn, tyre smoke and tyre squeal all respond to how hard you corner.
 - **Traffic AI** that follows the car ahead, signals before changing lanes and never forms an
   unpassable wall. Six civilian vehicle types are drawn with GPU instancing.
 - **Rival racers** appear about every 2 km. Overtake one for a big bonus.
 - **Nitro** with exhaust flames, speed lines, a wider field of view and camera shake.
   **Boost pads** and **nitro canisters** sit on the road.
 - **Scoring:** points for distance, overtakes and near misses, and a combo chain that builds a
-  multiplier of up to x5. Coins and bonus coins are paid out after every run.
+  multiplier of up to x5. After every run you earn garage coins: 1 per 300 points, plus 25 for
+  each rival you beat.
 - **Two modes:**
   - **Endless.** You have 3 lives and the traffic thickens as you go.
   - **Time Attack.** Checkpoint gates add time and crashes cost 3 seconds.
 - **Garage.** Browse, unlock and select cars. Progress is saved in `localStorage`.
 - **Procedural audio** through the Web Audio API: an engine synth per car with gear shifts,
-  wind, nitro hiss, barrier scrape, crashes, coins, UI sounds and a synthwave soundtrack.
+  wind, nitro hiss, tyre squeal, barrier scrape, crashes, UI sounds and a synthwave soundtrack.
 - **Mobile first:**
   - Large multi-touch buttons. You can slide a thumb between GAS and NITRO.
   - Safe-area aware layout for notched iPhones.

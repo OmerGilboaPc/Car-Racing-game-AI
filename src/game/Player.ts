@@ -1,4 +1,4 @@
-import { approach, clamp, damp } from '../core/math';
+import { approach, clamp, damp, smoothstep } from '../core/math';
 import { ROAD_HALF } from '../world/Track';
 import type { CarPhysics } from './cars';
 
@@ -30,6 +30,16 @@ export class PlayerSim {
   shiftEvent = 0;
   halfW = 1;
   halfL = 2.25;
+  /** heading of the car relative to the road (rad, + = pointing right) */
+  heading = 0;
+  /** current yaw rate relative to the road (rad/s) */
+  yawRate = 0;
+  /** extra visual body angle when cornering hard (tail out) */
+  slip = 0;
+  /** 0..1 tyre stress: drives tyre smoke and squeal */
+  skid = 0;
+  /** how long the wheel has been held hard over in one direction (s) */
+  private steerHold = 0;
   /** extra top-speed factor driven by game mode / difficulty */
   speedScale = 1;
   private canStartNitro = true;
@@ -50,6 +60,11 @@ export class PlayerSim {
     this.scrape = 0;
     this.gear = 1;
     this.rpm = 0.15;
+    this.heading = 0;
+    this.yawRate = 0;
+    this.slip = 0;
+    this.skid = 0;
+    this.steerHold = 0;
   }
 
   get topSpeed(): number {
@@ -67,7 +82,7 @@ export class PlayerSim {
     return ROAD_HALF - this.halfW - 0.12;
   }
 
-  update(dt: number, inp: DriveInput, curvature: number, autoThrottle: boolean, controlsLocked = false): void {
+  update(dt: number, inp: DriveInput, _curvature: number, autoThrottle: boolean, controlsLocked = false): void {
     const p = this.phys;
     const gas = !controlsLocked && (inp.gas || inp.nitro || (autoThrottle && !inp.brake));
     const brake = !controlsLocked && inp.brake;
@@ -103,25 +118,46 @@ export class PlayerSim {
     this.throttle = damp(this.throttle, gas ? 1 : 0, 10, dt);
     this.braking = brake && this.v > 1;
 
-    // steering -> lateral velocity
+    // ---- steering: digital buttons become a smooth analog input
     const target = controlsLocked ? 0 : clamp(inp.steer, -1, 1);
-    const reversing = target !== 0 && Math.sign(target) !== Math.sign(this.steer);
-    const rate = target === 0 ? 7 : reversing ? 10 : 4.8;
+    const reversing = target !== 0 && this.steer !== 0 && Math.sign(target) !== Math.sign(this.steer);
+    const rate = target === 0 ? 14 : reversing ? 13 : 5.5;
     this.steer = approach(this.steer, target, rate * dt);
+
+    // ---- heading model: the car rotates towards a steering angle that shrinks
+    // with speed, and its sideways motion comes from where it is pointing.
     const v = this.v;
-    const latBase = v < 28 ? v * 0.38 : 10.6 + (v - 28) * 0.075;
-    const vxTarget = this.steer * latBase * p.latMax;
-    this.vx = damp(this.vx, vxTarget, p.grip, dt);
-    // gentle outward drift in curves
-    const drift = -curvature * v * v * 0.012;
-    this.x += (this.vx + drift) * dt;
+    const latCap = (v < 24 ? v * 0.44 : 10.56 + (v - 24) * 0.045) * p.latMax;
+    const maxHeading = v > 0.3 ? Math.asin(Math.min(0.55, latCap / Math.max(v, 1))) : 0;
+    const targetHeading = this.steer * maxHeading;
+    // straighten up a little quicker than turning in, so lane changes settle crisply
+    const centring = target === 0;
+    const k = centring ? p.turnIn * 2.3 : p.turnIn;
+    const yawMax = centring ? p.yawRateMax * 1.8 : p.yawRateMax;
+    this.yawRate = clamp((targetHeading - this.heading) * k, -yawMax, yawMax);
+    this.heading += this.yawRate * dt;
+    // tyres: sideways velocity follows the heading with a short lag
+    this.vx = damp(this.vx, v * Math.sin(this.heading), p.grip * 3, dt);
+    this.x += this.vx * dt;
+
+    // visual tail-out and tyre stress when cornering hard at speed
+    const fast = smoothstep(22, 62, v);
+    this.slip = damp(this.slip, this.steer * fast * p.drift, 6, dt);
+    // a quick lane change only chirps the tyres; holding the turn makes them howl
+    if (Math.abs(target) > 0.5 && !reversing) this.steerHold += dt;
+    else this.steerHold = reversing ? 0.25 : 0;
+    const cornering = Math.abs(this.steer) * fast * smoothstep(0.2, 0.55, this.steerHold);
+    const hardBrake = this.braking && v > 16 ? 0.85 : 0;
+    this.skid = damp(this.skid, Math.max(cornering > 0.4 ? cornering : 0, hardBrake), 8, dt);
 
     const lim = this.limitX;
     this.scrape = 0;
     if (Math.abs(this.x) > lim) {
       const side = Math.sign(this.x);
       this.x = side * lim;
-      if (this.vx * side > 0) this.vx = -this.vx * 0.3;
+      if (this.vx * side > 0) this.vx = -this.vx * 0.25;
+      // glance off the barrier: nose is pushed back towards the road
+      if (this.heading * side > 0) this.heading = -this.heading * 0.35;
       this.scrape = clamp(v / 40, 0.2, 1);
     }
 
@@ -147,6 +183,6 @@ export class PlayerSim {
 
   /** Visual heading offset relative to the road (radians, + = right). */
   get yawOffset(): number {
-    return Math.atan2(this.vx, Math.max(this.v, 6)) * 0.85;
+    return this.heading + this.slip;
   }
 }

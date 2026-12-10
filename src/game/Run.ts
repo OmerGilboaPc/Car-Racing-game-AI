@@ -6,6 +6,10 @@ export const CHAIN_WINDOW = 3.5;
 export const START_TIME = 45;
 export const CHECKPOINT_SPACING = 1200;
 export const MAX_HEARTS = 3;
+/** points per garage coin */
+export const SCORE_PER_COIN = 300;
+/** garage coins for every rival beaten */
+export const RIVAL_COINS = 25;
 
 export interface RunResult {
   mode: GameMode;
@@ -14,8 +18,10 @@ export interface RunResult {
   overtakes: number;
   nearMisses: number;
   rivals: number;
+  /** garage coins earned by this run (scoreCoins + rivalCoins) */
   coins: number;
-  bonusCoins: number;
+  scoreCoins: number;
+  rivalCoins: number;
   maxSpeed: number;
   time: number;
   maxChain: number;
@@ -27,7 +33,6 @@ export interface RunResult {
 export class Run {
   score = 0;
   distance = 0;
-  coins = 0;
   overtakes = 0;
   nearMisses = 0;
   rivals = 0;
@@ -119,13 +124,6 @@ export class Run {
     return pts;
   }
 
-  onCoin(): number {
-    this.coins++;
-    const pts = Math.round(25 * this.multiplier);
-    this.score += pts;
-    return pts;
-  }
-
   /** Returns seconds added when passing a checkpoint at distance s (time attack). */
   checkCheckpoint(s: number): number {
     if (this.mode !== 'timeattack' || s < this.nextCheckpoint) return 0;
@@ -152,7 +150,8 @@ export class Run {
   }
 
   result(reason: RunResult['reason']): RunResult {
-    const bonusCoins = Math.floor(this.score / 1500);
+    const scoreCoins = Math.floor(this.score / SCORE_PER_COIN);
+    const rivalCoins = this.rivals * RIVAL_COINS;
     return {
       mode: this.mode,
       score: Math.floor(this.score),
@@ -160,8 +159,9 @@ export class Run {
       overtakes: this.overtakes,
       nearMisses: this.nearMisses,
       rivals: this.rivals,
-      coins: this.coins,
-      bonusCoins,
+      coins: scoreCoins + rivalCoins,
+      scoreCoins,
+      rivalCoins,
       maxSpeed: this.maxSpeed,
       time: this.elapsed,
       maxChain: this.maxChain,
