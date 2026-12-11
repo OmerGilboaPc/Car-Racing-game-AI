@@ -3,11 +3,14 @@ import { TRACKS, type TrackId } from '../world/Track';
 import type { QualityLevel } from '../core/Engine';
 import { ACTIVE_MISSIONS, levelInfo, missionById, progressMissions, refillMissions, runXp, type MissionReport, type MissionState } from './Missions';
 import type { RunResult } from './Run';
+import { TROPHIES, newTrophies } from './Trophies';
+import { DAILY_REWARD } from './Run';
+import { dayKey, prevDayKey } from './Daily';
 import { BOOSTER_IDS, BOOSTER_MAX, BOOSTERS, type BoosterId } from './boosters';
 import { CARS, UPGRADE_KINDS, UPGRADE_MAX, carById, noUpgrades, upgradeCost, type UpgradeKind, type UpgradeLevels } from './cars';
 
-export type GameMode = 'endless' | 'timeattack' | 'race' | 'knockout' | 'duel' | 'cup' | 'speedtrap';
-export const GAME_MODES: readonly GameMode[] = ['race', 'cup', 'duel', 'knockout', 'speedtrap', 'endless', 'timeattack'];
+export type GameMode = 'endless' | 'timeattack' | 'race' | 'knockout' | 'duel' | 'cup' | 'speedtrap' | 'nearmiss' | 'daily';
+export const GAME_MODES: readonly GameMode[] = ['daily', 'race', 'cup', 'duel', 'knockout', 'speedtrap', 'nearmiss', 'endless', 'timeattack'];
 export type RaceMode = 'race' | 'knockout' | 'duel' | 'cup';
 const RACE_MODES: readonly RaceMode[] = ['race', 'knockout', 'duel', 'cup'];
 
@@ -50,6 +53,10 @@ export interface SaveData {
   missions: MissionState[];
   /** how many missions have been handed out (picks the next ones) */
   missionCounter: number;
+  /** trophy ids unlocked */
+  trophies: string[];
+  /** daily challenge: last cleared day (YYYY-MM-DD) and the run of consecutive days */
+  daily: { last: string; streak: number };
   wins: number;
   bestDistance: number;
   totalRaces: number;
@@ -85,7 +92,7 @@ export const defaultSave = (): SaveData => ({
   unlocked: ['vortex'],
   selected: 'vortex',
   mode: 'endless',
-  best: { endless: 0, timeattack: 0, race: 0, knockout: 0, duel: 0, cup: 0, speedtrap: 0 },
+  best: { endless: 0, timeattack: 0, race: 0, knockout: 0, duel: 0, cup: 0, speedtrap: 0, nearmiss: 0, daily: 0 },
   bestPlace: { race: 0, knockout: 0, duel: 0, cup: 0 },
   track: 'coast',
   upgrades: {},
@@ -93,6 +100,8 @@ export const defaultSave = (): SaveData => ({
   equipped: [],
   xp: 0,
   ...refillMissionsFresh(),
+  trophies: [],
+  daily: { last: '', streak: 0 },
   wins: 0,
   bestDistance: 0,
   totalRaces: 0,
@@ -142,6 +151,12 @@ export function sanitize(raw: unknown): SaveData {
     const refill = refillMissions(list.slice(0, ACTIVE_MISSIONS), d.missionCounter);
     d.missions = refill.active;
     d.missionCounter = refill.counter;
+  }
+  if (Array.isArray(r.trophies)) d.trophies = TROPHIES.filter((t) => r.trophies!.includes(t.id)).map((t) => t.id);
+  if (r.daily && typeof r.daily === 'object') {
+    const dl = r.daily as Partial<SaveData['daily']>;
+    if (typeof dl.last === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dl.last)) d.daily.last = dl.last;
+    d.daily.streak = Math.floor(num(dl.streak, 0, 0, 1e5));
   }
   d.wins = Math.floor(num(r.wins, 0));
   if (typeof r.track === 'string' && TRACKS.some((t) => t.id === r.track)) d.track = r.track;
@@ -320,6 +335,32 @@ export class Save {
     d.totalCoins += bonusCoins;
     this.persist();
     return { completed: completed.map((m) => ({ text: m.text, reward: m.reward })), xp, levelBefore: before, levelAfter: after, bonusCoins };
+  }
+
+  /** Daily challenge: pay the reward on the first clear of `day`. */
+  recordDaily(score: number, target: number, day = dayKey()): { cleared: boolean; reward: number; streak: number } {
+    const d = this.data;
+    if (score < target || d.daily.last === day) return { cleared: score >= target, reward: 0, streak: d.daily.streak };
+    d.daily.streak = d.daily.last === prevDayKey(day) ? d.daily.streak + 1 : 1;
+    d.daily.last = day;
+    const reward = DAILY_REWARD + 100 * Math.min(d.daily.streak - 1, 5);
+    d.coins += reward;
+    d.totalCoins += reward;
+    this.persist();
+    return { cleared: true, reward, streak: d.daily.streak };
+  }
+
+  /** Unlock trophies earned by this run; rewards are paid here. */
+  checkTrophies(r: RunResult): Array<{ name: string; reward: number }> {
+    const d = this.data;
+    const got = newTrophies(r, d);
+    for (const t of got) {
+      d.trophies.push(t.id);
+      d.coins += t.reward;
+      d.totalCoins += t.reward;
+    }
+    if (got.length) this.persist();
+    return got.map((t) => ({ name: t.name, reward: t.reward }));
   }
 
   /** Championship finished in `pos`; the cup's own best is its final position. */

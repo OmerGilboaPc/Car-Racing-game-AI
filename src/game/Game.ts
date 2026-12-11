@@ -22,7 +22,8 @@ import { PlayerCar } from './PlayerCar';
 import { AI_LEVELS, Racers, type Racer, type RacerContext } from './Racers';
 import { Cup } from './Cup';
 import type { MissionReport } from './Missions';
-import { KNOCKOUT_GATE, RACE_SETUP, Run, TRAP_COUNT, isRaceMode, type RunResult } from './Run';
+import { KNOCKOUT_GATE, RACE_SETUP, Run, THRILL_CRASH, TRAP_COUNT, isRaceMode, type RunResult } from './Run';
+import { dailySpec, type DailySpec } from './Daily';
 import type { GameMode, Save } from './Save';
 import { Traffic, type TrafficParams } from './Traffic';
 
@@ -73,6 +74,8 @@ export interface Hud {
   trapLast: number;
   trapCount: number;
   trapTotal: number;
+  /** daily challenge target score */
+  target: number;
 }
 
 export interface GameHooks {
@@ -123,6 +126,7 @@ export class Game {
     trapLast: 0,
     trapCount: 0,
     trapTotal: TRAP_COUNT,
+    target: 0,
   };
 
   private track: Track;
@@ -274,6 +278,10 @@ export class Game {
 
   /** Time of day: the setting, or the current track's own when set to auto. */
   applyAtmosphere(): void {
+    if (this.daily) {
+      this.setAtmosphere(this.daily.atmosphere);
+      return;
+    }
     const a = this.save.data.settings.atmosphere;
     this.setAtmosphere(a === 'auto' ? this.track.profile.atmosphere : a);
   }
@@ -295,6 +303,7 @@ export class Game {
 
   /** Is it raining on this track (or forced by the settings)? */
   get raining(): boolean {
+    if (this.daily) return this.daily.rain;
     const w = this.save.data.settings.weather;
     return w === 'rain' || (w === 'auto' && !!this.track.profile.rain);
   }
@@ -353,7 +362,7 @@ export class Game {
 
   /** Fresh track + empty road with the car parked at the start line. */
   private prepareStart(): void {
-    this.seed = 1 + Math.floor(this.rng.next() * 1e6);
+    this.seed = this.daily ? this.daily.seed : 1 + Math.floor(this.rng.next() * 1e6);
     this.track.reset(this.seed);
     this.world.setSeed(this.seed);
     this.startS = 60;
@@ -390,7 +399,9 @@ export class Game {
   /** Back to the player's chosen track after a championship took over. */
   private restoreTrack(): void {
     const id = this.save.data.track;
-    if (this.track.profile.id === id) return;
+    const wasDaily = !!this.daily;
+    this.daily = null;
+    if (this.track.profile.id === id && !wasDaily) return;
     this.track.profile = trackById(id);
     this.applyAtmosphere();
     this.fresh = false;
@@ -440,6 +451,9 @@ export class Game {
   }
 
   /** Start a new championship: round 1 on the first track. */
+  /** Today's challenge while a daily run is on (null otherwise). */
+  daily: DailySpec | null = null;
+
   startCup(): void {
     this.cup = new Cup();
     this.startRace('cup');
@@ -459,6 +473,13 @@ export class Game {
         this.applyAtmosphere();
         this.fresh = false;
       }
+      this.daily = null;
+    } else if (mode === 'daily') {
+      this.cup = null;
+      this.daily = dailySpec();
+      this.track.profile = trackById(this.daily.track);
+      this.applyAtmosphere();
+      this.fresh = false;
     } else {
       this.cup = null;
       this.restoreTrack();
@@ -472,6 +493,7 @@ export class Game {
     this.useModel(this.carId);
     this.sim.reset(this.startS, laneX(START_LANE));
     this.run = new Run(mode, this.startS);
+    if (this.daily) this.run.target = this.daily.target;
     this.hud.best = this.save.data.best[mode];
     this.boosters = new Set(this.save.consumeBoosters());
     if (this.boosters.has('tank')) this.sim.spareTank = 1;
@@ -707,7 +729,7 @@ export class Game {
       if (e.nearMiss) {
         const pts = run.onNearMiss();
         sim.addNitro(0.08);
-        this.hooks.popup('NEAR MISS', 'near', `+${pts}`);
+        this.hooks.popup('NEAR MISS', 'near', run.nearMissTime ? `+${pts} · +${run.nearMissTime}s` : `+${pts}`);
         this.audio.play('near');
       } else {
         const pts = run.onOvertake();
@@ -1050,9 +1072,9 @@ export class Game {
       return;
     }
     this.slowmo = 0.45;
-    if (run.mode === 'endless') this.hooks.popup('CRASH', 'crash', run.hearts === 1 ? 'last life!' : `${run.hearts} lives left`);
+    if (run.mode === 'endless' || run.mode === 'daily') this.hooks.popup('CRASH', 'crash', run.hearts === 1 ? 'last life!' : `${run.hearts} lives left`);
     else if (isRaceMode(run.mode) || run.mode === 'speedtrap') this.hooks.popup('CRASH', 'crash', 'keep going!');
-    else this.hooks.popup('CRASH', 'crash', '-3s');
+    else this.hooks.popup('CRASH', 'crash', run.mode === 'nearmiss' ? `-${THRILL_CRASH}s` : '-3s');
   }
 
   private finish(reason: RunResult['reason']): void {
@@ -1111,7 +1133,12 @@ export class Game {
     }
     const earned = result.coins;
     const best = this.save.recordRun(run.mode, result.score, earned, result.distance, result.place);
+    if (run.mode === 'daily' && this.daily) {
+      result.daily = this.save.recordDaily(result.score, run.target, this.daily.day);
+      result.coins += result.daily.reward;
+    }
     const report = this.save.applyProgress(result, result.cup?.done ? 150 : 0);
+    result.trophies = this.save.checkTrophies(result);
     this.audio.setEngineRunning(false);
     this.audio.setMusic(0.45);
     if (this.finishReason === 'wrecked' || this.finishReason === 'eliminated') this.audio.play('gameover');
@@ -1194,6 +1221,7 @@ export class Game {
       h.chainT = run.chainTimer / 3.5;
       h.hearts = run.hearts;
       h.timeLeft = run.timeLeft;
+      h.target = run.target;
       h.distance = run.distance;
       h.nextCheckpoint = Math.max(0, run.nextCheckpoint - sim.s);
       h.trapCount = run.traps.length;

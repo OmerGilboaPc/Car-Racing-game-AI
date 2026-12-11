@@ -29,6 +29,8 @@ export const MISSION_POOL: MissionDef[] = [
   { id: 'endless', text: 'Score 30,000 in Endless', target: 30000, reward: 240, kind: 'max', metric: (r) => (r.mode === 'endless' ? r.score : 0) },
   { id: 'cup', text: 'Win a Championship round', target: 1, reward: 260, kind: 'sum', metric: (r) => (r.mode === 'cup' && r.place === 1 ? 1 : 0) },
   { id: 'ta', text: 'Pass 5 checkpoints in one Time Attack', target: 5, reward: 220, kind: 'max', metric: (r) => (r.mode === 'timeattack' ? r.checkpoints : 0) },
+  { id: 'thrill', text: 'Score 25,000 in Thrill Ride', target: 25000, reward: 240, kind: 'max', metric: (r) => (r.mode === 'nearmiss' ? r.score : 0) },
+  { id: 'daily', text: 'Clear a Daily Challenge', target: 1, reward: 200, kind: 'sum', metric: (r) => (r.daily?.cleared ? 1 : 0) },
   { id: 'races', text: 'Finish 5 races of any kind', target: 5, reward: 160, kind: 'sum', metric: () => 1 },
 ];
 

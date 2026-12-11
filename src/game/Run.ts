@@ -17,6 +17,13 @@ export const KNOCKOUT_GATE = 1000;
 export const TRAP_COUNT = 8;
 export const TRAP_SPACING = 750;
 
+/** Thrill Ride: starting clock, time per near miss, crash penalty */
+export const THRILL_TIME = 60;
+export const THRILL_NEAR_BONUS = 2;
+export const THRILL_CRASH = 5;
+/** Daily Challenge: coins for the first clear of the day */
+export const DAILY_REWARD = 500;
+
 export type RaceModeId = 'race' | 'knockout' | 'duel' | 'cup';
 
 export interface RaceSetup {
@@ -68,6 +75,12 @@ export interface RunResult {
   reason: 'wrecked' | 'timeup' | 'finished' | 'eliminated';
   /** speed trap: km/h through each camera */
   traps: number[];
+  /** daily challenge target score (0 = not a daily) */
+  target: number;
+  /** daily challenge: coins paid for the first clear today */
+  daily?: { cleared: boolean; reward: number; streak: number };
+  /** trophies unlocked by this run */
+  trophies?: Array<{ name: string; reward: number }>;
   /** championship: standings after this round */
   cup?: { round: number; rounds: number; rows: Array<{ name: string; color: string; me: boolean; points: number; last: number }>; done: boolean; pos: number; prize: number };
   /** race modes: final running order */
@@ -103,8 +116,11 @@ export class Run {
   racersPassed = 0;
   /** speed trap readings (km/h) */
   traps: number[] = [];
+  /** daily challenge: target score (0 otherwise) */
+  target = 0;
 
   constructor(readonly mode: GameMode, readonly startS: number) {
+    if (mode === 'nearmiss') this.timeLeft = THRILL_TIME;
     this.nextCheckpoint = startS + (mode === 'speedtrap' ? TRAP_SPACING : CHECKPOINT_SPACING);
   }
 
@@ -130,6 +146,7 @@ export class Run {
   /** 0..1 difficulty ramp. */
   get difficulty(): number {
     if (this.mode === 'timeattack') return clamp(0.15 + this.elapsed / 200, 0, 0.85);
+    if (this.mode === 'nearmiss') return clamp(0.65 + this.elapsed / 240, 0, 1);
     if (isRaceMode(this.mode)) return clamp(0.2 + this.distance / 9000, 0, 0.7);
     return clamp((0.6 * this.elapsed) / 140 + (0.4 * this.distance) / 12000, 0, 1);
   }
@@ -167,7 +184,7 @@ export class Run {
         this.chain = 0;
       }
     }
-    if (this.mode === 'timeattack' && !this.over) {
+    if ((this.mode === 'timeattack' || this.mode === 'nearmiss') && !this.over) {
       this.timeLeft = Math.max(0, this.timeLeft - dt);
       if (this.timeLeft <= 0) return 'timeup';
     }
@@ -182,9 +199,15 @@ export class Run {
     return pts;
   }
 
+  /** Seconds a near miss adds to the clock (Thrill Ride), 0 otherwise. */
+  get nearMissTime(): number {
+    return this.mode === 'nearmiss' ? THRILL_NEAR_BONUS : 0;
+  }
+
   onNearMiss(): number {
     this.nearMisses++;
-    const pts = Math.round(250 * this.multiplier);
+    if (this.mode === 'nearmiss') this.timeLeft += THRILL_NEAR_BONUS;
+    const pts = Math.round((this.mode === 'nearmiss' ? 750 : 250) * this.multiplier);
     this.score += pts;
     this.bump(2);
     return pts;
@@ -230,6 +253,10 @@ export class Run {
       this.timeLeft = Math.max(0, this.timeLeft - 3);
       return false;
     }
+    if (this.mode === 'nearmiss') {
+      this.timeLeft = Math.max(0, this.timeLeft - THRILL_CRASH);
+      return false;
+    }
     this.hearts = Math.max(0, this.hearts - 1);
     return this.hearts === 0;
   }
@@ -259,6 +286,7 @@ export class Run {
       maxChain: this.maxChain,
       checkpoints: this.checkpoints,
       traps: [...this.traps],
+      target: this.target,
       reason,
     };
   }
