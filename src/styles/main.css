@@ -2823,3 +2823,117 @@ input[type='range']::-moz-range-thumb {
     font-size: 11px;
   }
 }
+
+/* ---------------------------------------------------------------- daily / trophies */
+
+.mode-card.daily {
+  border-color: rgba(255, 213, 106, 0.55);
+  box-shadow: 0 0 24px rgba(255, 213, 106, 0.18);
+}
+
+.mode-card.daily.cleared .mode-best b {
+  color: var(--green);
+}
+
+#screen-trophies {
+  z-index: 7;
+}
+
+.panel.trophies {
+  width: min(94vw, 560px);
+  text-align: left;
+}
+
+.daily-streak {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffd56a;
+  text-align: center;
+}
+
+.trophy-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.trophy-list li {
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  opacity: 0.55;
+}
+
+.trophy-list li.got {
+  opacity: 1;
+  background: rgba(255, 213, 106, 0.1);
+  border-color: rgba(255, 213, 106, 0.45);
+}
+
+.trophy-list li svg {
+  width: 28px;
+  height: 28px;
+  fill: rgba(255, 255, 255, 0.35);
+}
+
+.trophy-list li.got svg {
+  fill: #ffd56a;
+}
+
+.trophy-list b {
+  display: block;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+}
+
+.trophy-list span {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.trophy-list em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffd56a;
+}
+
+#btn-trophies small {
+  font-size: 0.7em;
+  opacity: 0.75;
+  margin-left: 4px;
+}
+
+.over-missions li.trophy {
+  background: rgba(255, 213, 106, 0.14);
+  color: #ffd56a;
+}
+
+.over-missions li.fail {
+  background: rgba(255, 70, 90, 0.14);
+  color: #ff8a96;
+}
+
+.checkpoint-dist.done {
+  color: var(--green);
+}
+
+@media (max-height: 430px) and (orientation: landscape) {
+  .menu-best,
+  .keys-hint {
+    display: none;
+  }
+
+  .trophy-list {
+    grid-template-columns: 1fr 1fr;
+  }
+}

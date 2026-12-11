@@ -23,6 +23,7 @@ const run = (o: Partial<RunResult> = {}): RunResult => ({
   maxChain: 4,
   checkpoints: 0,
   traps: [],
+  target: 0,
   reason: 'finished',
   ...o,
 });
@@ -90,5 +91,40 @@ describe('championship', () => {
     expect(rows[0].points).toBe(CUP_POINTS[0] * cup.rounds);
     expect(cup.playerPos).toBe(3);
     expect(cup.prize).toBeGreaterThan(0);
+  });
+});
+
+describe('daily challenge', () => {
+  it('is the same for everyone on a day and changes between days', async () => {
+    const { dailySpec, prevDayKey } = await import('../src/game/Daily');
+    expect(dailySpec('2026-12-11')).toEqual(dailySpec('2026-12-11'));
+    expect(prevDayKey('2026-03-01')).toBe('2026-02-28');
+    expect(prevDayKey('2027-01-01')).toBe('2026-12-31');
+    const days = ['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13'].map((d) => dailySpec(d).seed);
+    expect(new Set(days).size).toBeGreaterThan(1);
+  });
+
+  it('pays once a day and counts the streak', () => {
+    const s = new Save(null);
+    const c0 = s.data.coins;
+    expect(s.recordDaily(100, 500, '2026-12-10').reward).toBe(0);
+    const a = s.recordDaily(600, 500, '2026-12-10');
+    expect(a.reward).toBeGreaterThan(0);
+    expect(a.streak).toBe(1);
+    expect(s.recordDaily(900, 500, '2026-12-10').reward).toBe(0);
+    expect(s.recordDaily(900, 500, '2026-12-11').streak).toBe(2);
+    expect(s.recordDaily(900, 500, '2026-12-13').streak).toBe(1);
+    expect(s.data.coins).toBeGreaterThan(c0);
+  });
+});
+
+describe('trophies', () => {
+  it('unlocks each trophy once and pays its reward', () => {
+    const s = new Save(null);
+    const first = s.checkTrophies(run({ place: 1, maxSpeed: 410 }));
+    expect(first.map((t) => t.name)).toEqual(expect.arrayContaining(['First Run', 'Winner', 'Four Hundred']));
+    expect(s.checkTrophies(run({ place: 1, maxSpeed: 410 }))).toHaveLength(0);
+    expect(sanitize(JSON.parse(JSON.stringify(s.data))).trophies).toEqual(s.data.trophies);
+    expect(sanitize({ trophies: ['nope', 'first'] }).trophies).toEqual(['first']);
   });
 });

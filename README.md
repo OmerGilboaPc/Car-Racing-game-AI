@@ -46,7 +46,10 @@ enabled, see [Deployment](#deploying-to-github-pages)).
 - **Scoring:** points for distance, overtakes and near misses, and a combo chain that builds a
   multiplier of up to x5. After every run you earn garage coins: 1 per 300 points, plus 25 for
   each rival you beat.
-- **Seven modes:**
+- **Nine modes:**
+  - **Daily Challenge.** A new road every day: the same track, time of day, weather and traffic
+    for every player, with a target score. Endless rules (3 lives). The first clear each day pays
+    500 coins, plus 100 for each day of your streak (up to +500).
   - **Street Race.** Eight cars on a closed road with no traffic: you against seven AI drivers
     over 5 km, starting from a grid. A progress bar shows the field, and the results screen
     shows the finishing order. Coins are paid by finishing place.
@@ -57,8 +60,12 @@ enabled, see [Deployment](#deploying-to-github-pages)).
     through it.
   - **Knockout.** Through live traffic, a gate closes every kilometre and the last car through
     it is out. Be the last one standing.
+  - **Thrill Ride.** Sixty seconds in rush-hour traffic. Near misses score triple and add
+    2 seconds; crashes cost 5 seconds.
   - **Endless.** You have 3 lives and the traffic thickens as you go.
   - **Time Attack.** Checkpoint gates add time and crashes cost 3 seconds.
+- **Trophies.** Fourteen one-time achievements (Four Hundred, Daredevil, Champion, Regular and
+  more), each paying coins, listed on the Trophies screen in the main menu.
 - **AI racers** (BLAZE, NOVA, RONIN, VIPER, KITE, MAKO and JUNO) each have a driving style:
   - *Aggressive* drivers block you when you close in from behind and burn nitro early.
   - *Tacticians* live in the slipstream, slingshot past and save nitro for the line.

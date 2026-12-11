@@ -9,7 +9,10 @@ import type { Game, GameHooks, GameState, Hud, PopupKind } from '../game/Game';
 import type { RunResult } from '../game/Run';
 import { levelInfo, missionById, type MissionReport } from '../game/Missions';
 import { GAME_MODES, type GameMode, type Save } from '../game/Save';
-import { TRACKS } from '../world/Track';
+import { TRACKS, trackById } from '../world/Track';
+import { TROPHIES } from '../game/Trophies';
+import { dailySpec, dayKey } from '../game/Daily';
+import { DAILY_REWARD } from '../game/Run';
 
 const MODE_NAMES: Record<GameMode, string> = {
   endless: 'ENDLESS',
@@ -19,12 +22,14 @@ const MODE_NAMES: Record<GameMode, string> = {
   duel: 'DUEL',
   cup: 'CHAMPIONSHIP',
   speedtrap: 'SPEED TRAP',
+  nearmiss: 'THRILL RIDE',
+  daily: 'DAILY CHALLENGE',
 };
 const isRace = (m: GameMode): m is 'race' | 'knockout' | 'duel' | 'cup' => m === 'race' || m === 'knockout' || m === 'duel' || m === 'cup';
 import type { AtmosphereId } from '../world/Atmosphere';
 
 type BaseScreen = 'loading' | 'menu' | 'mode' | 'garage' | 'tune' | 'hud';
-type Overlay = 'pause' | 'over' | 'settings' | 'confirm';
+type Overlay = 'pause' | 'over' | 'settings' | 'confirm' | 'trophies';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -234,9 +239,13 @@ export class UI implements GameHooks {
       eliminated: 'KNOCKED OUT',
       finished: r.place === 1 ? (r.mode === 'knockout' ? 'LAST ONE STANDING' : r.mode === 'duel' ? 'DUEL WON!' : 'WINNER!') : r.mode === 'duel' ? 'DUEL LOST' : `FINISHED P${r.place}`,
     };
-    $('over-title').textContent =
-      cup && cup.done ? (cup.pos === 1 ? 'CHAMPION!' : `CUP: P${cup.pos}`) : cup ? `ROUND ${cup.round}: P${r.place}` : r.mode === 'speedtrap' && r.reason === 'finished' ? 'TRAPS CLEARED' : titles[r.reason];
-    $('over-title').classList.toggle('win', cup ? cup.done && cup.pos === 1 : r.reason === 'finished' && r.place === 1);
+    const daily = r.daily;
+    $('over-title').textContent = daily
+      ? daily.cleared
+        ? 'CHALLENGE CLEARED'
+        : 'CHALLENGE FAILED'
+      : cup && cup.done ? (cup.pos === 1 ? 'CHAMPION!' : `CUP: P${cup.pos}`) : cup ? `ROUND ${cup.round}: P${r.place}` : r.mode === 'speedtrap' && r.reason === 'finished' ? 'TRAPS CLEARED' : titles[r.reason];
+    $('over-title').classList.toggle('win', daily ? daily.cleared : cup ? cup.done && cup.pos === 1 : r.reason === 'finished' && r.place === 1);
     $('over-score').textContent = formatInt(r.score);
     $('over-best').classList.toggle('hidden', !best);
     const race = isRace(r.mode);
@@ -245,7 +254,9 @@ export class UI implements GameHooks {
       ? `CHAMPIONSHIP · ROUND ${cup.round} OF ${cup.rounds} · ${cup.done ? 'FINAL' : `P${cup.pos} OVERALL`}`
       : race
         ? `${MODE_NAMES[r.mode]} · ${r.place > 0 ? `P${r.place} OF ${r.field}` : ''} · BEST ${bestPlace ? `P${bestPlace}` : '–'}`
-        : `${MODE_NAMES[r.mode]} · BEST ${formatInt(this.save.data.best[r.mode])}`;
+        : daily
+          ? `DAILY · TARGET ${formatInt(r.target)} · BEST ${formatInt(this.save.data.best.daily)}`
+          : `${MODE_NAMES[r.mode]} · BEST ${formatInt(this.save.data.best[r.mode])}`;
     $('over-dist').textContent = `${(r.distance / 1000).toFixed(2)} km`;
     $('over-speed').textContent = `${Math.round(r.maxSpeed)} km/h`;
     $('over-overtakes').textContent = String(r.overtakes);
@@ -263,6 +274,7 @@ export class UI implements GameHooks {
     if (r.rivalCoins > 0) parts.push(`${formatInt(r.rivalCoins)} rivals`);
     if (r.placeCoins > 0) parts.push(`${formatInt(r.placeCoins)} for P${r.place}`);
     if (cup && cup.prize > 0) parts.push(`${formatInt(cup.prize)} cup prize`);
+    if (daily && daily.reward > 0) parts.push(`${formatInt(daily.reward)} daily`);
     $('over-coins-detail').textContent = `(${parts.join(' + ')})${r.coinMult > 1 ? ` ×${r.coinMult} doubler` : ''}`;
     const order = $('over-order');
     order.innerHTML = '';
@@ -306,8 +318,35 @@ export class UI implements GameHooks {
       li.appendChild(b);
       ms.appendChild(li);
     }
-    if (report.bonusCoins > 0) $('over-coins').textContent = formatInt(earned + report.bonusCoins);
-    if (report.completed.length || report.levelAfter > report.levelBefore) window.setTimeout(() => this.sfx('unlock'), 900);
+    if (daily) {
+      const li = document.createElement('li');
+      li.className = daily.cleared ? '' : 'fail';
+      li.textContent = daily.reward > 0
+        ? `DAILY CLEARED · ${daily.streak} DAY STREAK`
+        : daily.cleared
+          ? 'DAILY ALREADY CLEARED TODAY'
+          : `MISSED THE TARGET BY ${formatInt(Math.max(0, r.target - r.score))}`;
+      if (daily.reward > 0) {
+        const b = document.createElement('b');
+        b.textContent = `+${formatInt(daily.reward)}`;
+        li.appendChild(b);
+      }
+      ms.appendChild(li);
+    }
+    let trophyCoins = 0;
+    for (const t of r.trophies ?? []) {
+      trophyCoins += t.reward;
+      const li = document.createElement('li');
+      li.className = 'trophy';
+      li.textContent = `TROPHY: ${t.name}`;
+      const b = document.createElement('b');
+      b.textContent = `+${formatInt(t.reward)}`;
+      li.appendChild(b);
+      ms.appendChild(li);
+    }
+    const extra = report.bonusCoins + trophyCoins + (daily?.reward ?? 0);
+    if (extra > 0) $('over-coins').textContent = formatInt(earned + extra);
+    if (report.completed.length || r.trophies?.length || report.levelAfter > report.levelBefore) window.setTimeout(() => this.sfx('unlock'), 900);
     $('btn-again').textContent = cup ? (cup.done ? 'NEW CUP' : `ROUND ${cup.round + 1} ›`) : 'RACE AGAIN';
     this.open('over');
     if (best) window.setTimeout(() => this.sfx('unlock'), 500);
@@ -322,12 +361,13 @@ export class UI implements GameHooks {
     for (const p of this.popupEls) p.remove();
     this.popupEls.length = 0;
     const mode = this.game.mode;
-    const ta = mode === 'timeattack' || mode === 'speedtrap';
+    const timed = mode === 'timeattack' || mode === 'speedtrap' || mode === 'nearmiss';
+    const ta = timed || mode === 'daily';
     const race = isRace(mode);
     this.el.hudTimer.classList.toggle('trap', mode === 'speedtrap');
     $('screen-hud').classList.toggle('race-mode', race);
-    this.el.hudHearts.classList.toggle('hidden', mode !== 'endless');
-    this.el.hudTimer.classList.toggle('hidden', !ta);
+    this.el.hudHearts.classList.toggle('hidden', mode !== 'endless' && mode !== 'daily');
+    this.el.hudTimer.classList.toggle('hidden', !timed);
     this.el.hudCp.classList.toggle('hidden', !ta);
     this.el.hudPos.classList.toggle('hidden', !race);
     this.el.hudTogo.classList.toggle('hidden', !race);
@@ -373,11 +413,19 @@ export class UI implements GameHooks {
       e.nitroBtn?.classList.toggle('empty', nitro < 6);
     });
     this.set('nitroOn', h.nitroActive, () => e.speedo.classList.toggle('nitro', h.nitroActive));
-    if (h.mode === 'endless') {
+    if (h.mode === 'endless' || h.mode === 'daily') {
       this.set('hearts', h.hearts, () => {
         const hs = e.hudHearts.children;
         for (let i = 0; i < hs.length; i++) hs[i].classList.toggle('lost', i >= h.hearts);
       });
+      if (h.mode === 'daily') {
+        const left = Math.max(0, h.target - Math.floor(h.score));
+        const cp = left > 0 ? `TARGET ${formatInt(h.target)} · ${formatInt(left)} TO GO` : 'TARGET BEATEN!';
+        this.set('cp', cp, () => {
+          e.hudCp.textContent = cp;
+          e.hudCp.classList.toggle('done', left <= 0);
+        });
+      }
     } else if (isRace(h.mode)) {
       this.updateRaceHud(h);
     } else if (h.mode === 'speedtrap') {
@@ -391,8 +439,11 @@ export class UI implements GameHooks {
         e.hudTimer.textContent = t;
         e.hudTimer.classList.toggle('low', h.timeLeft < 10);
       });
-      const cp = Math.round(h.nextCheckpoint / 10) * 10;
-      this.set('cp', cp, () => (e.hudCp.textContent = `CHECKPOINT ${cp} m`));
+      if (h.mode === 'nearmiss') this.set('cp', 'thrill', () => (e.hudCp.textContent = 'NEAR MISS = +2s'));
+      else {
+        const cp = Math.round(h.nextCheckpoint / 10) * 10;
+        this.set('cp', cp, () => (e.hudCp.textContent = `CHECKPOINT ${cp} m`));
+      }
     }
     const rival = h.rivalGap === null ? -9999 : Math.round(h.rivalGap);
     this.set('rival', rival, () => {
@@ -485,12 +536,44 @@ export class UI implements GameHooks {
     $('mode-best-ko').textContent = d.bestPlace.knockout ? `P${d.bestPlace.knockout}` : '–';
     $('mode-best-cup').textContent = d.bestPlace.cup === 1 ? 'CHAMPION' : d.bestPlace.cup ? `P${d.bestPlace.cup}` : '–';
     $('mode-best-trap').textContent = formatInt(d.best.speedtrap);
+    $('mode-best-thrill').textContent = formatInt(d.best.nearmiss);
+    this.renderDaily();
+    $('trophy-count').textContent = `${d.trophies.length}/${TROPHIES.length}`;
     $('mode-best-duel').textContent = d.bestPlace.duel === 1 ? 'WON' : d.bestPlace.duel ? 'LOST' : '–';
     $('menu-wins').textContent = formatInt(d.wins);
     this.renderTrack();
     this.renderLoadout();
     this.renderProgress();
     $('menu-car-name').textContent = carById(d.selected).name;
+  }
+
+  /** Today's challenge on its mode card. */
+  private renderDaily(): void {
+    const spec = dailySpec();
+    const d = this.save.data;
+    const done = d.daily.last === spec.day;
+    const atmo: Record<string, string> = { sunset: 'sunset', night: 'night', day: 'midday', dawn: 'dawn' };
+    $('daily-desc').textContent = `Today: ${trackById(spec.track).name}, ${atmo[spec.atmosphere]}${spec.rain ? ', rain' : ''}. Three lives, same road for everyone. Beat the target for +${DAILY_REWARD}${d.daily.streak > 0 ? ` (streak ${d.daily.streak})` : ''}.`;
+    $('mode-best-daily').textContent = done ? `${formatInt(spec.target)} ✓` : formatInt(spec.target);
+    document.querySelector('.mode-card.daily')?.classList.toggle('cleared', done);
+  }
+
+  private renderTrophies(): void {
+    const d = this.save.data;
+    const list = $('trophy-list');
+    list.innerHTML = '';
+    for (const t of TROPHIES) {
+      const li = document.createElement('li');
+      const got = d.trophies.includes(t.id);
+      li.className = got ? 'got' : '';
+      li.innerHTML = '<svg viewBox="0 0 24 24"><path d="M7 2h10v2h4v3a5 5 0 0 1-4.6 5A5 5 0 0 1 13 14.9V18h3v2H8v-2h3v-3.1A5 5 0 0 1 7.6 12 5 5 0 0 1 3 7V4h4zm10 4v4.8A3 3 0 0 0 19 7V6zM5 6v1a3 3 0 0 0 2 2.8V6z"/></svg><div><b></b><span></span></div><em></em>';
+      li.querySelector('b')!.textContent = t.name;
+      li.querySelector('span')!.textContent = t.desc;
+      li.querySelector('em')!.textContent = got ? 'DONE' : `+${formatInt(t.reward)}`;
+      list.appendChild(li);
+    }
+    const today = d.daily.last === dayKey();
+    $('daily-streak').textContent = `${d.trophies.length} OF ${TROPHIES.length} UNLOCKED · DAILY STREAK ${d.daily.streak}${today ? ' · TODAY CLEARED' : ''}`;
   }
 
   /** Driver level and missions on the main menu. */
@@ -830,6 +913,10 @@ export class UI implements GameHooks {
       this.closeSettings();
       return;
     }
+    if (this.overlays.has('trophies')) {
+      this.close('trophies');
+      return;
+    }
     if (this.game.state === 'paused') {
       this.close('pause');
       this.game.resume();
@@ -889,6 +976,11 @@ export class UI implements GameHooks {
     click('btn-play', () => this.setBase('mode'), 'confirm');
     click('btn-garage', () => this.openGarage());
     click('btn-settings', () => this.openSettings(null));
+    click('btn-trophies', () => {
+      this.renderTrophies();
+      this.open('trophies');
+    });
+    click('btn-trophies-back', () => this.close('trophies'), 'back');
     click('btn-mode-back', () => this.setBase('menu'), 'back');
     click('btn-track-prev', () => this.trackNav(-1), 'ui');
     click('btn-track-next', () => this.trackNav(1), 'ui');
