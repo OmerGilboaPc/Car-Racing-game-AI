@@ -42,6 +42,10 @@ export class PlayerSim {
   private steerHold = 0;
   /** 0..1 slipstream strength (set by the game when tucked in behind a car) */
   draft = 0;
+  /** booster: a second full nitro tank that refills the first once it runs dry */
+  spareTank = 0;
+  /** set for one frame when the spare tank kicks in */
+  spareUsed = false;
   /** extra top-speed factor driven by game mode / difficulty */
   speedScale = 1;
   private canStartNitro = true;
@@ -68,11 +72,13 @@ export class PlayerSim {
     this.skid = 0;
     this.steerHold = 0;
     this.draft = 0;
+    this.spareTank = 0;
+    this.spareUsed = false;
   }
 
   get topSpeed(): number {
     let top = this.phys.vmax * this.speedScale;
-    if (this.nitroActive) top *= 1.22;
+    if (this.nitroActive) top *= this.phys.nitroTop;
     if (this.boostTimer > 0) top *= 1.12;
     top *= 1 + 0.07 * this.draft;
     return top;
@@ -96,6 +102,12 @@ export class PlayerSim {
     if (!wantNitro) this.canStartNitro = this.nitro > 0.06;
     this.nitroActive = wantNitro && this.nitro > 0 && (this.nitroActive || this.canStartNitro);
     if (this.nitroActive) this.nitro = Math.max(0, this.nitro - dt / p.nitroSeconds);
+    this.spareUsed = false;
+    if (this.nitro <= 0 && this.spareTank > 0) {
+      this.spareTank = 0;
+      this.nitro = 1;
+      this.spareUsed = true;
+    }
     if (this.nitro <= 0) {
       this.nitroActive = false;
       this.canStartNitro = false;
@@ -109,7 +121,7 @@ export class PlayerSim {
     } else if (gas) {
       const r = this.v / top;
       a = r < 1 ? p.accel * Math.max(0.06, 1 - Math.pow(r, 2.2)) : -(this.v - top) * 0.9;
-      if (this.nitroActive) a += 11 * Math.max(0, 1 - Math.pow(this.v / top, 4));
+      if (this.nitroActive) a += this.phys.nitroAccel * Math.max(0, 1 - Math.pow(this.v / top, 4));
       a += 3 * this.draft * Math.max(0, 1 - r);
     } else {
       a = -(1.6 + 0.00042 * this.v * this.v);

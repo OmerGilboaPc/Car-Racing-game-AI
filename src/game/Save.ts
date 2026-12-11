@@ -1,11 +1,15 @@
 import { ATMOSPHERE_IDS, type AtmosphereId } from '../world/Atmosphere';
 import { TRACKS, type TrackId } from '../world/Track';
 import type { QualityLevel } from '../core/Engine';
+import { ACTIVE_MISSIONS, levelInfo, missionById, progressMissions, refillMissions, runXp, type MissionReport, type MissionState } from './Missions';
+import type { RunResult } from './Run';
+import { BOOSTER_IDS, BOOSTER_MAX, BOOSTERS, type BoosterId } from './boosters';
 import { CARS, UPGRADE_KINDS, UPGRADE_MAX, carById, noUpgrades, upgradeCost, type UpgradeKind, type UpgradeLevels } from './cars';
 
-export type GameMode = 'endless' | 'timeattack' | 'race' | 'knockout' | 'duel';
-export const GAME_MODES: readonly GameMode[] = ['race', 'duel', 'knockout', 'endless', 'timeattack'];
-export type RaceMode = 'race' | 'knockout' | 'duel';
+export type GameMode = 'endless' | 'timeattack' | 'race' | 'knockout' | 'duel' | 'cup' | 'speedtrap';
+export const GAME_MODES: readonly GameMode[] = ['race', 'cup', 'duel', 'knockout', 'speedtrap', 'endless', 'timeattack'];
+export type RaceMode = 'race' | 'knockout' | 'duel' | 'cup';
+const RACE_MODES: readonly RaceMode[] = ['race', 'knockout', 'duel', 'cup'];
 
 export interface Settings {
   master: number;
@@ -18,6 +22,10 @@ export interface Settings {
   showFps: boolean;
   /** 'auto' = each track's own time of day */
   atmosphere: 'auto' | AtmosphereId;
+  /** 'auto' = each track's own weather */
+  weather: 'auto' | 'clear' | 'rain';
+  /** AI racer difficulty */
+  difficulty: 'easy' | 'normal' | 'hard';
   battery: boolean;
 }
 
@@ -33,6 +41,15 @@ export interface SaveData {
   track: TrackId;
   /** garage upgrade levels per car id */
   upgrades: Record<string, UpgradeLevels>;
+  /** owned one-use boosters */
+  boosters: Record<BoosterId, number>;
+  /** boosters to use at the start of the next race */
+  equipped: BoosterId[];
+  /** driver experience points */
+  xp: number;
+  missions: MissionState[];
+  /** how many missions have been handed out (picks the next ones) */
+  missionCounter: number;
   wins: number;
   bestDistance: number;
   totalRaces: number;
@@ -52,8 +69,15 @@ export const defaultSettings = (): Settings => ({
   shake: true,
   showFps: false,
   atmosphere: 'auto',
+  weather: 'auto',
+  difficulty: 'normal',
   battery: false,
 });
+
+const refillMissionsFresh = (): { missions: MissionState[]; missionCounter: number } => {
+  const r = refillMissions([], 0);
+  return { missions: r.active, missionCounter: r.counter };
+};
 
 export const defaultSave = (): SaveData => ({
   version: 1,
@@ -61,10 +85,14 @@ export const defaultSave = (): SaveData => ({
   unlocked: ['vortex'],
   selected: 'vortex',
   mode: 'endless',
-  best: { endless: 0, timeattack: 0, race: 0, knockout: 0, duel: 0 },
-  bestPlace: { race: 0, knockout: 0, duel: 0 },
+  best: { endless: 0, timeattack: 0, race: 0, knockout: 0, duel: 0, cup: 0, speedtrap: 0 },
+  bestPlace: { race: 0, knockout: 0, duel: 0, cup: 0 },
   track: 'coast',
   upgrades: {},
+  boosters: { launch: 1, tank: 1, shield: 1, coins: 0 },
+  equipped: [],
+  xp: 0,
+  ...refillMissionsFresh(),
   wins: 0,
   bestDistance: 0,
   totalRaces: 0,
@@ -87,7 +115,7 @@ export function sanitize(raw: unknown): SaveData {
     for (const m of GAME_MODES) d.best[m] = Math.floor(num((r.best as Partial<Record<GameMode, unknown>>)[m], 0));
   }
   if (r.bestPlace && typeof r.bestPlace === 'object') {
-    for (const m of ['race', 'knockout', 'duel'] as const) d.bestPlace[m] = Math.floor(num((r.bestPlace as Partial<Record<RaceMode, unknown>>)[m], 0, 0, 8));
+    for (const m of RACE_MODES) d.bestPlace[m] = Math.floor(num((r.bestPlace as Partial<Record<RaceMode, unknown>>)[m], 0, 0, 8));
   }
   if (r.upgrades && typeof r.upgrades === 'object') {
     for (const c of CARS) {
@@ -97,6 +125,23 @@ export function sanitize(raw: unknown): SaveData {
       for (const k of UPGRADE_KINDS) lv[k] = Math.floor(num(u[k], 0, 0, UPGRADE_MAX));
       d.upgrades[c.id] = lv;
     }
+  }
+  if (r.boosters && typeof r.boosters === 'object') {
+    for (const b of BOOSTER_IDS) d.boosters[b] = Math.floor(num((r.boosters as Partial<Record<BoosterId, unknown>>)[b], d.boosters[b], 0, BOOSTER_MAX));
+  }
+  if (Array.isArray(r.equipped)) d.equipped = BOOSTER_IDS.filter((b) => r.equipped!.includes(b));
+  d.xp = Math.floor(num(r.xp, 0));
+  d.missionCounter = Math.floor(num(r.missionCounter, d.missionCounter, 0, 1e6));
+  if (Array.isArray(r.missions)) {
+    const list: MissionState[] = [];
+    for (const m of r.missions as unknown[]) {
+      if (!m || typeof m !== 'object') continue;
+      const { id, progress } = m as Partial<MissionState>;
+      if (typeof id === 'string' && missionById(id) && !list.some((x) => x.id === id)) list.push({ id, progress: num(progress, 0) });
+    }
+    const refill = refillMissions(list.slice(0, ACTIVE_MISSIONS), d.missionCounter);
+    d.missions = refill.active;
+    d.missionCounter = refill.counter;
   }
   d.wins = Math.floor(num(r.wins, 0));
   if (typeof r.track === 'string' && TRACKS.some((t) => t.id === r.track)) d.track = r.track;
@@ -114,6 +159,8 @@ export function sanitize(raw: unknown): SaveData {
     d.settings.shake = s.shake !== false;
     d.settings.showFps = !!s.showFps;
     d.settings.battery = !!s.battery;
+    if (s.weather === 'auto' || s.weather === 'clear' || s.weather === 'rain') d.settings.weather = s.weather;
+    if (s.difficulty === 'easy' || s.difficulty === 'normal' || s.difficulty === 'hard') d.settings.difficulty = s.difficulty;
     if (s.atmosphere === 'auto' || ATMOSPHERE_IDS.includes(s.atmosphere as AtmosphereId)) d.settings.atmosphere = s.atmosphere as 'auto' | AtmosphereId;
   }
   return d;
@@ -170,6 +217,39 @@ export class Save {
     return { ...noUpgrades(), ...this.data.upgrades[id] };
   }
 
+  buyBooster(id: BoosterId): boolean {
+    const price = BOOSTERS[id].price;
+    if (this.data.coins < price || this.data.boosters[id] >= BOOSTER_MAX) return false;
+    this.data.coins -= price;
+    this.data.boosters[id]++;
+    this.persist();
+    return true;
+  }
+
+  /** Toggle a booster for the next race; returns the new equipped state. */
+  toggleBooster(id: BoosterId): boolean {
+    const eq = this.data.equipped;
+    const i = eq.indexOf(id);
+    if (i >= 0) eq.splice(i, 1);
+    else if (this.data.boosters[id] > 0) eq.push(id);
+    this.persist();
+    return eq.includes(id);
+  }
+
+  /** Use up the equipped boosters at the start of a race. Boosters that run out are unequipped. */
+  consumeBoosters(): BoosterId[] {
+    const used: BoosterId[] = [];
+    for (const id of this.data.equipped) {
+      if (this.data.boosters[id] > 0) {
+        this.data.boosters[id]--;
+        used.push(id);
+      }
+    }
+    this.data.equipped = this.data.equipped.filter((id) => this.data.boosters[id] > 0);
+    this.persist();
+    return used;
+  }
+
   /** Buy the next level of an upgrade for an owned car. */
   upgrade(id: string, kind: UpgradeKind): boolean {
     if (!this.isUnlocked(id)) return false;
@@ -203,10 +283,11 @@ export class Save {
   /** Record a finished run; returns true if it is a new best. */
   recordRun(mode: GameMode, score: number, coins: number, distance: number, place = 0): boolean {
     const d = this.data;
-    if (place > 0 && (mode === 'race' || mode === 'knockout' || mode === 'duel')) {
+    if (place > 0 && (RACE_MODES as readonly string[]).includes(mode) && mode !== 'cup') {
+      const m = mode as RaceMode;
       if (place === 1) d.wins += 1;
-      const isBestPlace = d.bestPlace[mode] === 0 || place < d.bestPlace[mode];
-      if (isBestPlace) d.bestPlace[mode] = place;
+      const isBestPlace = d.bestPlace[m] === 0 || place < d.bestPlace[m];
+      if (isBestPlace) d.bestPlace[m] = place;
     }
     d.coins += coins;
     d.totalCoins += coins;
@@ -216,6 +297,37 @@ export class Save {
     if (isBest) d.best[mode] = Math.floor(score);
     this.persist();
     return isBest;
+  }
+
+  /** Missions, XP and level-ups after a race. Rewards are paid into coins here. */
+  applyProgress(r: RunResult, extraXp = 0): MissionReport {
+    const d = this.data;
+    const before = levelInfo(d.xp).level;
+    const { active, completed } = progressMissions(d.missions, r);
+    const refill = refillMissions(active, d.missionCounter);
+    d.missions = refill.active;
+    d.missionCounter = refill.counter;
+    let bonusCoins = 0;
+    let xp = runXp(r) + extraXp;
+    for (const m of completed) {
+      bonusCoins += m.reward;
+      xp += 100;
+    }
+    d.xp += xp;
+    const after = levelInfo(d.xp).level;
+    for (let l = before + 1; l <= after; l++) bonusCoins += 100 + 25 * l;
+    d.coins += bonusCoins;
+    d.totalCoins += bonusCoins;
+    this.persist();
+    return { completed: completed.map((m) => ({ text: m.text, reward: m.reward })), xp, levelBefore: before, levelAfter: after, bonusCoins };
+  }
+
+  /** Championship finished in `pos`; the cup's own best is its final position. */
+  recordCup(pos: number): void {
+    const d = this.data;
+    if (pos === 1) d.wins += 1;
+    if (d.bestPlace.cup === 0 || pos < d.bestPlace.cup) d.bestPlace.cup = pos;
+    this.persist();
   }
 
   reset(): void {

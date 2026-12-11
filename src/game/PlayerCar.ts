@@ -72,6 +72,9 @@ export class PlayerCar {
   }
 
   /** Animate the car for one frame. `sim` may be idle (menu). */
+  /** raining: kick up spray */
+  wet = false;
+
   update(dt: number, sim: PlayerSim, F: Frame, fxEnabled: boolean): void {
     const model = this.model;
     if (!model) return;
@@ -189,6 +192,33 @@ export class PlayerCar {
           0.09 + Math.random() * 0.06,
           0.25 + Math.random() * 0.25,
           { gravity: -14, drag: 0.6 },
+        );
+      }
+    }
+
+    // rain: a fine spray kicked up by the rear tyres
+    if (this.wet && sim.v > 14 && fxEnabled) {
+      const rx = Math.cos(this.yaw);
+      const rz = Math.sin(this.yaw);
+      const k = Math.min(1, (sim.v - 14) / 40);
+      for (let side = -1; side <= 1; side += 2) {
+        if (Math.random() > 0.35 + 0.5 * k) continue;
+        const bx = this.pos.x - this.fwd.x * model.halfL * 0.95 + rx * side * model.halfW * 0.75;
+        const bz = this.pos.z - this.fwd.z * model.halfL * 0.95 + rz * side * model.halfW * 0.75;
+        this.smoke.emit(
+          bx,
+          this.pos.y + 0.2,
+          bz,
+          vx * 0.62 + (Math.random() - 0.5) * 2.2,
+          0.8 + Math.random() * 1.2,
+          vz * 0.62 + (Math.random() - 0.5) * 2.2,
+          0.62,
+          0.68,
+          0.76,
+          0.12 + 0.1 * k,
+          0.9,
+          0.45 + Math.random() * 0.35,
+          { grow: 3.2, drag: 2.2, gravity: -1.5 },
         );
       }
     }

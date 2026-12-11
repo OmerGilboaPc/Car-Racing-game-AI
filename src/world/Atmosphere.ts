@@ -163,3 +163,35 @@ export const ATMOSPHERES: Record<AtmosphereId, AtmospherePreset> = {
     headlights: true,
   },
 };
+
+/** A rainy version of a preset: overcast sky, flat light, shorter fog, lights on. */
+export function rainy(p: AtmospherePreset): AtmospherePreset {
+  const grey = new Color('#5a6070');
+  const mix = (c: Color, t: number, k = 1): Color => c.clone().lerp(grey.clone().multiplyScalar(k), t);
+  const night = p.id === 'night';
+  return {
+    ...p,
+    zenith: mix(p.zenith, 0.6, night ? 0.15 : 0.55),
+    mid: mix(p.mid, 0.65, night ? 0.25 : 0.75),
+    fog: mix(p.fog, 0.6, night ? 0.3 : 0.85),
+    sunFog: mix(p.sunFog, 0.7, 0.8),
+    sunFogAmt: p.sunFogAmt * 0.25,
+    sunIntensity: p.sunIntensity * 0.35,
+    sunDisc: p.sunDisc.clone().multiplyScalar(0.08),
+    sunGlow: p.sunGlow * 0.15,
+    hemiSky: mix(p.hemiSky, 0.5),
+    hemiIntensity: p.hemiIntensity * 0.9,
+    fogNear: p.fogNear * 0.45,
+    fogFar: p.fogFar * 0.62,
+    windowGlow: Math.max(p.windowGlow, 0.7),
+    lampGlow: Math.max(p.lampGlow, 0.8),
+    exposure: p.exposure * 0.97,
+    cloud: mix(p.cloud, 0.7, night ? 0.25 : 0.7),
+    cloudLit: mix(p.cloudLit, 0.8, night ? 0.3 : 0.9),
+    cloudAmt: 1,
+    stars: 0,
+    waterDeep: mix(p.waterDeep, 0.4, 0.5),
+    skyline: mix(p.skyline, 0.5, night ? 0.25 : 0.7),
+    headlights: true,
+  };
+}

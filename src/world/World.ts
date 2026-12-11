@@ -246,6 +246,18 @@ export class World {
   private lampGlow = 1;
   private seed = 1;
   readonly roadMat: Material;
+  private roadColor = new Color(1, 1, 1);
+
+  /** Wet road: darker, glossier, reflects the sky and the lights. */
+  setWet(wet: boolean): void {
+    const m = this.roadMat as MeshStandardMaterial;
+    if ('roughness' in m) {
+      m.roughness = wet ? 0.22 : 0.78;
+      m.metalness = wet ? 0.35 : 0.05;
+      m.envMapIntensity = wet ? 1.35 : 0.55;
+    }
+    (m as unknown as { color: Color }).color.copy(this.roadColor).multiplyScalar(wet ? 0.62 : 1);
+  }
   /** textures created by (and only used by) this world */
   private owned: Texture[] = [];
 

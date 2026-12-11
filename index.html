@@ -38,9 +38,17 @@
       <!-- MAIN MENU -->
       <section id="screen-menu" class="screen">
         <div class="topbar">
+          <div class="driver" id="driver">
+            <div class="driver-lv"><small>LV</small><b id="driver-level">1</b></div>
+            <div class="driver-xp"><label>DRIVER LEVEL</label><div class="xpbar"><i id="driver-xp"></i></div><span id="driver-xp-text">0 / 300 XP</span></div>
+          </div>
           <div class="spacer"></div>
           <div class="chip coins"><i class="coin-ico"></i><span id="menu-coins">0</span></div>
         </div>
+        <aside class="missions" id="missions">
+          <h4>MISSIONS</h4>
+          <ul id="mission-list"></ul>
+        </aside>
         <div class="menu-col">
           <div class="logo"><span class="logo-street">STREET</span><span class="logo-rush">RUSH</span></div>
           <div class="menu-sub">Neon Bay · Coastal Night Runs</div>
@@ -77,6 +85,12 @@
             <p>Eight cars, no traffic: just you and seven AI drivers over 5 km. Finish first.</p>
             <div class="mode-best">BEST <b id="mode-best-race">–</b></div>
           </button>
+          <button class="mode-card" data-mode="cup">
+            <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M7 2h10v2h4v3a5 5 0 0 1-4.6 5A5 5 0 0 1 13 14.9V18h3v2H8v-2h3v-3.1A5 5 0 0 1 7.6 12 5 5 0 0 1 3 7V4h4zm10 4v4.8A3 3 0 0 0 19 7V6zM5 6v1a3 3 0 0 0 2 2.8V6zm3 16h8v-1H8z" /></svg></div>
+            <h3 class="long">CHAMPION&shy;SHIP</h3>
+            <p>Four rounds, one on every track. Score points for each finish. Top three win a big prize.</p>
+            <div class="mode-best">BEST <b id="mode-best-cup">–</b></div>
+          </button>
           <button class="mode-card" data-mode="duel">
             <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M3 3h4l7 7-1.4 1.4L6 4.8V7L4.6 8.4 3 6.8zm18 0v3.8l-1.6 1.6L18 7V4.8l-6.6 6.6L10 10l7-7zM8.5 13.5l2 2-4.1 4.1 1.4 1.4-1.4 1.4-2.1-2.1L2.9 21.7 1.5 20.3l1.4-1.4L.8 16.8l1.4-1.4 1.4 1.4zm7 0 4.1 4.1 1.4-1.4 1.4 1.4-2.1 2.1 1.4 1.4-1.4 1.4-1.4-1.4-2.1 2.1-1.4-1.4 1.4-1.4-4.1-4.1z" /></svg></div>
             <h3>DUEL</h3>
@@ -88,6 +102,12 @@
             <h3>KNOCKOUT</h3>
             <p>Every kilometre a gate closes behind the field. Last car through is out. Be the last one standing.</p>
             <div class="mode-best">BEST <b id="mode-best-ko">–</b></div>
+          </button>
+          <button class="mode-card" data-mode="speedtrap">
+            <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M12 4a10 10 0 0 0-10 10c0 2 .6 3.9 1.6 5.4l1.7-1A8 8 0 1 1 20 14a8 8 0 0 1-1.3 4.4l1.7 1A10 10 0 0 0 12 4zm4.6 4.6-5.3 4.1a1.6 1.6 0 1 0 2 2z" /></svg></div>
+            <h3>SPEED TRAP</h3>
+            <p>Eight speed cameras through traffic. Score the speed you carry through each one. Flat out.</p>
+            <div class="mode-best">BEST <b id="mode-best-trap">0</b></div>
           </button>
           <button class="mode-card" data-mode="endless">
             <div class="mode-ico"><svg viewBox="0 0 24 24"><path d="M18.6 6.6c-1.6 0-3 .8-4.4 2.1L12 10.9 9.8 8.7C8.4 7.4 7 6.6 5.4 6.6 2.9 6.6 1 8.6 1 12s1.9 5.4 4.4 5.4c1.6 0 3-.8 4.4-2.1L12 13.1l2.2 2.2c1.4 1.3 2.8 2.1 4.4 2.1 2.5 0 4.4-2 4.4-5.4s-1.9-5.4-4.4-5.4zM8.4 13.9c-1 .9-2 1.5-3 1.5-1.3 0-2.4-1.1-2.4-3.4s1.1-3.4 2.4-3.4c1 0 2 .6 3 1.5l2.2 1.9zm10.2 1.5c-1 0-2-.6-3-1.5L13.4 12l2.2-1.9c1-.9 2-1.5 3-1.5 1.3 0 2.4 1.1 2.4 3.4s-1.1 3.4-2.4 3.4z" /></svg></div>
@@ -102,6 +122,8 @@
             <div class="mode-best">BEST <b id="mode-best-ta">0</b></div>
           </button>
         </div>
+        <div class="mode-bottom">
+        <div class="loadout" id="loadout"><label>BOOSTERS</label><div class="loadout-chips" id="loadout-chips"></div></div>
         <div class="track-bar">
           <button class="icon-btn" id="btn-track-prev" aria-label="Previous track"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
           <div class="track-info">
@@ -110,6 +132,7 @@
             <span id="track-tag">Palm-lined seafront</span>
           </div>
           <button class="icon-btn" id="btn-track-next" aria-label="Next track"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg></button>
+        </div>
         </div>
       </section>
 
@@ -136,13 +159,30 @@
             <div class="stat"><label>NITRO</label><div class="bar"><em id="stat-nitro-up"></em><i id="stat-nitro"></i></div><b id="stat-nitro-val">5</b></div>
           </div>
           <div class="garage-buy">
-            <div class="upgrades" id="garage-upgrades">
-              <button class="upg" data-upg="engine"><span class="upg-name">ENGINE</span><span class="pips"></span><span class="upg-cost"></span></button>
-              <button class="upg" data-upg="nitro"><span class="upg-name">NITRO</span><span class="pips"></span><span class="upg-cost"></span></button>
-              <button class="upg" data-upg="handling"><span class="upg-name">GRIP</span><span class="pips"></span><span class="upg-cost"></span></button>
-            </div>
+            <button class="btn tune-open" id="btn-tune"><svg viewBox="0 0 24 24"><path d="M22.7 19 13.6 9.9c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z" /></svg><span>UPGRADE STATION</span></button>
             <button class="btn primary garage-action" id="btn-car-action">SELECTED</button>
           </div>
+        </div>
+      </section>
+
+      <!-- UPGRADE STATION -->
+      <section id="screen-tune" class="screen">
+        <div class="topbar">
+          <button class="icon-btn" id="btn-tune-back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+          <h2>UPGRADE STATION</h2>
+          <div class="chip coins"><i class="coin-ico"></i><span class="coins-val">0</span></div>
+        </div>
+        <div class="tune-panel">
+          <div class="tune-head">
+            <div class="tune-car" id="tune-car">VORTEX GT</div>
+            <div class="tabs" role="tablist">
+              <button class="tab on" data-tab="parts" role="tab">PARTS</button>
+              <button class="tab" data-tab="boosters" role="tab">BOOSTERS</button>
+            </div>
+          </div>
+          <div class="tune-stats" id="tune-stats"></div>
+          <div class="tune-list" id="tune-parts"></div>
+          <div class="tune-list hidden" id="tune-boosters"></div>
         </div>
       </section>
 
@@ -225,6 +265,10 @@
             <div><label>BEST CHAIN</label><b id="over-chain">0</b></div>
           </div>
           <ol class="over-order hidden" id="over-order"></ol>
+          <div class="over-progress" id="over-progress">
+            <div class="xp-line"><b id="over-level">LV 1</b><div class="xpbar"><i id="over-xp-bar"></i></div><span id="over-xp">+0 XP</span></div>
+            <ul class="over-missions" id="over-missions"></ul>
+          </div>
           <div class="over-coins"><i class="coin-ico"></i>+<span id="over-coins">0</span> <small id="over-coins-detail"></small></div>
           <div class="over-buttons">
             <button class="btn primary" id="btn-again">RACE AGAIN</button>
@@ -259,9 +303,19 @@
                 <button data-v="auto">TRACK</button><button data-v="sunset">SUNSET</button><button data-v="night">NIGHT</button><button data-v="day">DAY</button><button data-v="dawn">DAWN</button>
               </div>
             </div>
+            <div class="row">Weather
+              <div class="seg" id="set-weather">
+                <button data-v="auto">TRACK</button><button data-v="clear">CLEAR</button><button data-v="rain">RAIN</button>
+              </div>
+            </div>
             <label class="row toggle">Battery saver (30 FPS)<input type="checkbox" id="set-battery" /><i></i></label>
             <label class="row toggle">Show FPS<input type="checkbox" id="set-fps" /><i></i></label>
             <h4>GAMEPLAY</h4>
+            <div class="row">AI difficulty
+              <div class="seg" id="set-difficulty">
+                <button data-v="easy">EASY</button><button data-v="normal">NORMAL</button><button data-v="hard">HARD</button>
+              </div>
+            </div>
             <label class="row toggle">Auto-accelerate<input type="checkbox" id="set-auto" /><i></i></label>
             <label class="row toggle">Camera shake<input type="checkbox" id="set-shake" /><i></i></label>
             <div class="row"><span>Progress</span><button class="btn small danger" id="btn-reset">RESET PROGRESS</button></div>
