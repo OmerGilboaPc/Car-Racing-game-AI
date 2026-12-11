@@ -164,6 +164,11 @@ void main() {
   g += (vec2(n1, n2) - 0.5) * 0.35;
   vec3 V = normalize(cameraPosition - vWorld);
   float dist = length(cameraPosition - vWorld);
+  // fine wind ripples close to the camera
+  float nearW = 1.0 - smoothstep(20.0, 160.0, dist);
+  float r1 = texture2D(uNoise, p * 0.19 + vec2(t * 0.05, -t * 0.03)).r;
+  float r2 = texture2D(uNoise, p * 0.43 - vec2(t * 0.04, t * 0.06)).r;
+  g += (vec2(r1, r2) - 0.5) * 0.12 * nearW;
   g *= mix(1.0, 0.18, smoothstep(60.0, 600.0, dist));
   vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
   float ndv = max(dot(n, V), 0.0);
@@ -173,9 +178,17 @@ void main() {
   float sd = max(dot(R, uSunDir), 0.0);
   vec3 hz = mix(uFogLin, uSunFogLin, pow(sd, 5.0) * uSunFogAmtW);
   vec3 sky = mix(hz, mix(uMid, uZenith, smoothstep(0.1, 0.6, R.y)), smoothstep(0.0, 0.3, R.y));
-  vec3 col = mix(uDeep, sky, clamp(fres * 1.15, 0.0, 1.0));
-  float spec = pow(sd, 380.0) * 5.0 + pow(sd, 48.0) * 0.4;
+  // light scattered through the wave crests facing the sun (teal glow)
+  float crest = clamp(dot(g, normalize(uSunDir.xz + 1e-4)) * 2.5 + 0.3, 0.0, 1.0);
+  vec3 deep = uDeep * (1.0 + crest * 0.6) + vec3(0.0, 0.035, 0.03) * crest * uSunGlow;
+  vec3 col = mix(deep, sky * 0.9, clamp(fres * 1.05, 0.0, 1.0));
+  // distant water is rougher (wider, softer highlight) so the sun path does not alias
+  float far = smoothstep(80.0, 900.0, dist);
+  float spec = pow(sd, mix(420.0, 90.0, far)) * mix(5.0, 2.2, far) + pow(sd, 40.0) * 0.4;
   col += uSunColor * spec * uSunGlow * (0.6 + n1);
+  // glitter: tiny sparkles in the sun's path
+  float glit = step(0.93, texture2D(uNoise, p * 0.9 + vec2(t * 0.21, t * 0.17)).r) * step(0.9, r1 + 0.4);
+  col += uSunColor * glit * pow(sd, 18.0) * 3.0 * uSunGlow * (1.0 - far);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -327,6 +340,9 @@ export class Environment {
     // fog is blended in output (sRGB) space, like three's own fogColor uniform
     fogUniforms.uFogSunColor.value.copy(p.sunFog).convertLinearToSRGB();
     fogUniforms.uFogSunAmt.value = p.sunFogAmt;
+    fogUniforms.uSkyZenith.value.copy(p.zenith);
+    fogUniforms.uSkyMid.value.copy(p.mid);
+    fogUniforms.uSunCol.value.copy(p.sunColor).multiplyScalar(p.sunGlow);
     this.fog.color.copy(p.fog);
     this.setDrawDistance(drawDistance);
 

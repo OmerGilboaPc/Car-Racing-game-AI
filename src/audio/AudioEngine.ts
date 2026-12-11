@@ -167,6 +167,38 @@ export class AudioEngine {
   } | null = null;
 
   private rainLevel = 0;
+  private siren: { gain: GainNode; osc: OscillatorNode; lfo: OscillatorNode } | null = null;
+
+  /**
+   * Police siren (Pursuit): a wailing two-oscillator tone. `level` 0..1 follows how close
+   * the nearest unit is; the siren is built lazily and silenced with 0.
+   */
+  setSiren(level: number): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (!this.siren) {
+      if (level <= 0) return;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = 760;
+      // wail: a slow LFO sweeps the pitch between ~600 and ~1100 Hz
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 0.55;
+      const depth = ctx.createGain();
+      depth.gain.value = 250;
+      lfo.connect(depth).connect(osc.frequency);
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 1900;
+      osc.connect(f).connect(gain).connect(this.sfxBus);
+      osc.start();
+      lfo.start();
+      this.siren = { gain, osc, lfo };
+    }
+    this.siren.gain.gain.setTargetAtTime(Math.max(0, Math.min(1, level)) * 0.05, ctx.currentTime, 0.25);
+  }
 
   /** Rain ambience: a soft, high hiss (0 = off). */
   setRain(level: number): void {

@@ -3,7 +3,7 @@ import { Rng, approach, clamp, damp } from '../core/math';
 import { GlowPoints } from '../fx/Glows';
 import { buildCar, type CarModel } from '../vehicles/CarBuilder';
 import { CAR_DESIGNS } from '../vehicles/designs';
-import { Frame, LANES, ROAD_HALF, Track, laneX } from '../world/Track';
+import { Frame, LANES, LANE_WIDTH, ROAD_HALF, Track, laneX } from '../world/Track';
 import type { Obstacle, TrafficCar } from './Traffic';
 
 /** Fictional rival drivers. Colours double as their HUD / marker colours. */
@@ -34,6 +34,8 @@ export const AI_LEVELS = {
 export type AiLevel = keyof typeof AI_LEVELS;
 
 export const PLAYER_NAME = 'YOU';
+export const POLICE_COLOR = '#3b82ff';
+const POLICE_DESIGNS = ['titan', 'stallion', 'spectre'] as const;
 export const PLAYER_COLOR = '#ff2fb4';
 
 export class Racer implements Obstacle {
@@ -65,6 +67,10 @@ export class Racer implements Obstacle {
   blockCd = 0;
   /** speed bonus after pulling out of a slipstream */
   slingT = 0;
+  /** police unit (Pursuit mode): chases and boxes in the player */
+  cop = false;
+  /** police: cooldown before the next ram / box-in move */
+  ramCd = 0;
   readonly colorRgb: [number, number, number];
 
   constructor(
@@ -118,6 +124,7 @@ export class Racers {
   readonly glows = new GlowPoints(16);
   readonly list: Racer[] = [];
   private models: CarModel[] = [];
+  private copModels: CarModel[] = [];
   private rng = new Rng(11);
   private frame = new Frame();
   private m = new Matrix4();
@@ -144,6 +151,107 @@ export class Racers {
       this.group.add(model.root);
       this.models.push(model);
     }
+    // police interceptors: black and white
+    for (const design of POLICE_DESIGNS) {
+      const model = buildCar(CAR_DESIGNS[design], { detail: 'high', physical });
+      (model.materials.paint as MeshStandardMaterial | undefined)?.color.set('#f2f3f5');
+      (model.materials.accent as MeshStandardMaterial | undefined)?.color.set('#0c0e13');
+      model.root.visible = false;
+      this.group.add(model.root);
+      this.copModels.push(model);
+    }
+  }
+
+  /** Pursuit: police units start behind the player and give chase after a short delay. */
+  startPursuit(seed: number, count: number, startS: number, playerLane: number): void {
+    this.rng.seed(seed);
+    this.list.length = 0;
+    this.active = count > 0;
+    for (const m of this.models) m.root.visible = false;
+    for (const m of this.copModels) m.root.visible = false;
+    for (let i = 0; i < count && i < this.copModels.length; i++) {
+      const r = new Racer(i, `UNIT ${i + 1}`, POLICE_COLOR, 0.99, this.copModels[i], 'aggressive');
+      r.cop = true;
+      const lane = i === 0 ? playerLane : (playerLane + (i % 2 ? 1 : -1) + LANES) % LANES;
+      r.s = startS - 45 - i * 22;
+      r.lane = r.targetLane = lane;
+      r.x = laneX(lane);
+      r.reaction = 1.2 + i * 0.6;
+      r.model.root.visible = true;
+      this.list.push(r);
+    }
+  }
+
+  /** Police driving: catch up, match the player's speed, then box in and ram. */
+  private copUpdate(r: Racer, dt: number, ctx: RacerContext): void {
+    const lvl = AI_LEVELS[ctx.level];
+    const gap = r.s - ctx.playerS; // < 0: behind the player
+    let target = r.vmax;
+    if (gap < -25) target *= 1 + clamp((-gap - 25) / 220, 0, 0.3);
+    else if (gap < -6) target = Math.max(r.vmax, ctx.playerV + 7);
+    else target = Math.max(ctx.playerV + (gap < 3 ? 2.5 : -3), 8);
+    // nitro burst when well behind
+    r.nitro = Math.min(1, r.nitro + 0.05 * dt);
+    if (r.nitroT > 0) {
+      r.nitroT -= dt;
+      target *= 1.14;
+    } else if (r.nitro > 0.6 && gap < -90) {
+      r.nitroT = 2.4;
+      r.nitro = 0;
+    }
+    r.changeCd -= dt;
+    r.ramCd -= dt;
+    const changing = Math.abs(r.x - laneX(r.targetLane)) > 0.3;
+    const playerLane = clamp(Math.round(ctx.playerX / LANE_WIDTH + (LANES - 1) / 2), 0, LANES - 1);
+    // close in: take the player's lane from behind, or swing into them from alongside
+    if (!changing && r.ramCd <= 0 && gap > -70 && gap < 8) {
+      const want = Math.abs(gap) < 5 ? r.lane + Math.sign(ctx.playerX - r.x) : playerLane;
+      if (want !== r.lane && want >= 0 && want < LANES && this.laneClearOfTraffic(r, want, ctx)) {
+        r.targetLane = want;
+        r.ramCd = this.rng.range(1.6, 3.2) / Math.min(1.5, lvl.block);
+        r.changeCd = 0.8;
+      }
+    }
+    // traffic avoidance (ignore the player as an obstacle: they are the target)
+    const lead = this.leadFor(r, r.x, ctx);
+    const look = 14 + r.v * 0.9;
+    const leadIsPlayer = Math.abs(ctx.playerX - r.x) < 2.1 && Math.abs(ctx.playerS - 2.3 - (r.s + r.halfL) - lead.gap) < 0.5;
+    if (!leadIsPlayer && lead.gap < look && lead.v < target - 1.5 && r.changeCd <= 0 && !changing) {
+      let best = -1;
+      let bestGap = lead.gap + 6;
+      for (const d of this.rng.chance(0.5) ? [-1, 1] : [1, -1]) {
+        const l = r.lane + d;
+        if (l < 0 || l >= LANES || !this.laneClear(r, l, ctx)) continue;
+        const g = this.leadFor(r, laneX(l), ctx).gap;
+        if (g > bestGap) {
+          bestGap = g;
+          best = l;
+        }
+      }
+      if (best >= 0) {
+        r.targetLane = best;
+        r.changeCd = 0.6;
+      } else r.changeCd = 0.25;
+    }
+    r.braking = false;
+    if (!leadIsPlayer && lead.gap < look && !changing) {
+      const cap = lead.v + (lead.gap - Math.max(5, r.v * 0.3)) * 0.6;
+      if (cap < target) {
+        target = Math.max(0, cap);
+        r.braking = lead.gap < 6;
+      }
+    }
+    if (r.v < target) r.v = Math.min(target, r.v + r.accel * 1.15 * (1 - 0.5 * clamp(r.v / (r.vmax * 1.2), 0, 1)) * dt);
+    else r.v = Math.max(target, r.v - (r.braking ? 20 : 10) * dt);
+    const tx = laneX(r.targetLane);
+    r.vx = damp(r.vx, clamp((tx - r.x) * 2.8, -7, 7), 7, dt);
+    r.x += r.vx * dt;
+    if (Math.abs(tx - r.x) < 0.25) r.lane = r.targetLane;
+    const lim = ROAD_HALF - r.halfW - 0.15;
+    r.x = clamp(r.x, -lim, lim);
+    r.heading = Math.atan2(r.vx, Math.max(r.v, 4));
+    r.s += r.v * dt;
+    this.resolve(r, ctx);
   }
 
   /** Line up `count` opponents on a grid ahead of the player. */
@@ -190,6 +298,7 @@ export class Racers {
     this.active = false;
     this.list.length = 0;
     for (const m of this.models) m.root.visible = false;
+    for (const m of this.copModels) m.root.visible = false;
     this.glows.setDrawCount(0);
   }
 
@@ -273,6 +382,11 @@ export class Racers {
       }
       if (r.reaction > 0) {
         r.reaction -= dt;
+        continue;
+      }
+      if (r.cop) {
+        r.vmax = pv * lvl.pace * (1.02 + 0.03 * ctx.difficulty);
+        this.copUpdate(r, dt, ctx);
         continue;
       }
       if (r.out) {
@@ -489,10 +603,22 @@ export class Racers {
         if (w.front) w.pivot.rotation.y = -clamp(r.heading * 3, -0.4, 0.4);
       }
       if (r.out) continue;
-      // driver-coloured marker floating above the car
-      const [cr, cg, cb] = r.colorRgb;
-      this.tmp.set(0, r.model.height + 1.0 + Math.sin(this.time * 4 + r.index) * 0.1, 0).applyMatrix4(this.m);
-      this.glows.set(g++, this.tmp.x, this.tmp.y, this.tmp.z, cr * 1.6, cg * 1.6, cb * 1.6, 1.4);
+      if (r.cop) {
+        // roof light bar: alternating red / blue strobes
+        const ph = Math.floor((this.time + r.index * 0.13) * 7) % 4;
+        const on = ph < 2 ? 0 : 1;
+        for (let k = 0; k < 2; k++) {
+          const red = k === 0;
+          const lit = red ? (ph === 0 || ph === 2 ? 1 : 0.15) : ph === 1 || ph === 3 ? 1 : 0.15;
+          this.tmp.set((k ? 1 : -1) * r.halfW * 0.45, r.model.height + 0.12, -0.1).applyMatrix4(this.m);
+          this.glows.set(g++, this.tmp.x, this.tmp.y, this.tmp.z, red ? 3.2 * lit : 0.2 * lit, 0.15 * lit, red ? 0.25 * lit : 3.4 * lit, 1.1 + on * 0.5 * lit);
+        }
+      } else {
+        // driver-coloured marker floating above the car
+        const [cr, cg, cb] = r.colorRgb;
+        this.tmp.set(0, r.model.height + 1.0 + Math.sin(this.time * 4 + r.index) * 0.1, 0).applyMatrix4(this.m);
+        this.glows.set(g++, this.tmp.x, this.tmp.y, this.tmp.z, cr * 1.6, cg * 1.6, cb * 1.6, 1.4);
+      }
       // tail lights (brighter when braking), nitro glow at the exhaust
       const tails = r.model.tailLights;
       const bright = r.braking ? 2.4 : 1.1;

@@ -22,12 +22,26 @@ enabled, see [Deployment](#deploying-to-github-pages)).
   - pine forest on rolling hills above a rocky shore;
   - lit road tunnels bored through the hills, with portals, lamp rows and real darkness inside.
 
-  It has a sky shader with sun, clouds and a city skyline, an animated sea with sun glitter,
-  street lights, billboards and overhead gantry signs.
+  It has a sky shader with sun, clouds and a city skyline, street lights, billboards and
+  overhead gantry signs. The water has layered swell, close-up ripples, Fresnel sky
+  reflection, crest scatter and a sharp sun glint with sparkles.
+- **Living nature.** The forests have layered, drooping pines, bushes and moss-topped
+  boulders. Every tree and bush has its own tint and sways in the wind. The grass varies
+  in colour across the hills, with dry patches. The asphalt has large-scale tone changes,
+  repair patches and, in the rain, puddles that reflect the street lights.
 - **Living city blocks.** Buildings come in five facade styles (glass towers, offices,
-  residential, art deco and red brick). They have lit shopfronts with glowing sign bands at
-  street level, pale cornices, setback crowns and rooftop kits (parapets, AC units, water tanks,
-  stair housings). Antennas carry blinking red lights. Glass reflects the sky.
+  residential, art deco and red brick).
+  - **Real rooms behind the glass.** Every window looks into a room with depth (interior
+    mapping): walls, floor, ceiling lights, furniture, screens, doors and blinds. Rooms are
+    lit by day and glow at night.
+  - **Shops.** Shops at street level have shelves, counters and lights inside. Closed ones
+    have roll-down shutters.
+  - **Glass** reflects the sky, the sun and the lit buildings across the street, with a
+    slightly different angle on every pane.
+  - **Weathering:** grime streaks, cornice shadows and ambient occlusion at corners and at
+    the base.
+  - Setback crowns and rooftop kits (parapets, AC units, water tanks, stair housings).
+    Antennas carry blinking red lights.
 - **Seamless streaming.** The world streams in 40 m chunks that are recycled in place. New
   scenery fades in with a dithered dissolve instead of popping, and the rebuild budget adapts
   when the car outruns the streamer.
@@ -67,7 +81,7 @@ enabled, see [Deployment](#deploying-to-github-pages)).
   mode and track. Each event has three star goals, such as a finishing place, a score or a
   time. Stars pay coins and unlock the next tier, 75 in all. Each event shows a suggested PI
   next to your car's.
-- **Nine more modes:**
+- **Ten more modes:**
   - **Daily Challenge.** A new road every day: the same track, time of day, weather and traffic
     for every player, with a target score. Endless rules (3 lives). The first clear each day pays
     500 coins, plus 100 for each day of your streak (up to +500).
@@ -77,6 +91,10 @@ enabled, see [Deployment](#deploying-to-github-pages)).
   - **Championship.** Five rounds on five different tracks, with points for every finish
     (10-8-6-5-4-3-2-1). The top three overall win a coin prize.
   - **Duel.** One on one against a top driver over 3 km, side by side from the start.
+  - **Pursuit.** Three police interceptors chase you through traffic, and you must escape
+    over 5 km. The closer they get, the faster the BUSTED meter fills, and being boxed in
+    fills it faster still. Crashes don't end the run but they add heat. Lose every unit by
+    more than 320 m for an EVADED bonus. Escaping pays 320 coins.
   - **Speed Trap.** Eight speed cameras through traffic; each one scores the speed you carry
     through it.
   - **Knockout.** Through live traffic, a gate closes every kilometre and the last car through
@@ -85,9 +103,15 @@ enabled, see [Deployment](#deploying-to-github-pages)).
     2 seconds; crashes cost 5 seconds.
   - **Endless.** You have 3 lives and the traffic thickens as you go.
   - **Time Attack.** Checkpoint gates add time and crashes cost 3 seconds.
-- **Trophies.** Nineteen one-time achievements (Four Hundred, Five Hundred, Daredevil,
-  Champion, Street Legend, Mole and more), each paying coins, listed on the Trophies screen in
+- **Trophies.** Twenty one-time achievements (Four Hundred, Five Hundred, Daredevil,
+  Champion, Street Legend, Escape Artist and more), each paying coins, listed on the Trophies screen in
   the main menu.
+- **Car mastery.** Every kilometre you drive in a car counts towards its mastery. There are
+  ten levels, and each one pays coins. The garage shows your progress and the results
+  screen shows what you gained.
+- **Photo mode.** Pause and open the camera to orbit the car freely: drag to orbit, pinch
+  or scroll to zoom, and slide to set the field of view. Pick a filter (vivid, warm, cool or
+  noir) and save a PNG.
 - **Daily login reward.** Seven days of growing rewards (coins plus free boosters) for coming
   back each day in a row.
 - **AI racers** (BLAZE, NOVA, RONIN, VIPER, KITE, MAKO and JUNO) each have a driving style:

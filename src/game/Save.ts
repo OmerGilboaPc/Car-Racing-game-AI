@@ -9,11 +9,12 @@ import { CAREER_EVENTS, starsFor, tierOf, type CareerEvent } from './Career';
 import { LOGIN_REWARDS, type LoginReward } from './LoginReward';
 import { DAILY_REWARD } from './Run';
 import { dayKey, prevDayKey } from './Daily';
+import { masteryLevel, masteryProgress, masteryReward } from './Mastery';
 import { BOOSTER_IDS, BOOSTER_MAX, BOOSTERS, type BoosterId } from './boosters';
 import { CARS, UPGRADE_KINDS, UPGRADE_MAX, carById, noUpgrades, upgradeCost, type UpgradeKind, type UpgradeLevels } from './cars';
 
-export type GameMode = 'endless' | 'timeattack' | 'race' | 'knockout' | 'duel' | 'cup' | 'speedtrap' | 'nearmiss' | 'daily';
-export const GAME_MODES: readonly GameMode[] = ['daily', 'race', 'cup', 'duel', 'knockout', 'speedtrap', 'nearmiss', 'endless', 'timeattack'];
+export type GameMode = 'endless' | 'timeattack' | 'race' | 'knockout' | 'duel' | 'cup' | 'speedtrap' | 'nearmiss' | 'daily' | 'pursuit';
+export const GAME_MODES: readonly GameMode[] = ['daily', 'race', 'cup', 'duel', 'pursuit', 'knockout', 'speedtrap', 'nearmiss', 'endless', 'timeattack'];
 export type RaceMode = 'race' | 'knockout' | 'duel' | 'cup';
 const RACE_MODES: readonly RaceMode[] = ['race', 'knockout', 'duel', 'cup'];
 
@@ -60,6 +61,8 @@ export interface SaveData {
   career: Record<string, number>;
   /** daily login calendar: last claimed day and the calendar day (0..6) it paid */
   login: { last: string; day: number };
+  /** metres driven per car id (car mastery) */
+  mastery: Record<string, number>;
   /** paint shop jobs per car id */
   custom: Record<string, CarCustom>;
   /** trophy ids unlocked */
@@ -101,7 +104,7 @@ export const defaultSave = (): SaveData => ({
   unlocked: ['vortex'],
   selected: 'vortex',
   mode: 'endless',
-  best: { endless: 0, timeattack: 0, race: 0, knockout: 0, duel: 0, cup: 0, speedtrap: 0, nearmiss: 0, daily: 0 },
+  best: { endless: 0, timeattack: 0, race: 0, knockout: 0, duel: 0, cup: 0, speedtrap: 0, nearmiss: 0, daily: 0, pursuit: 0 },
   bestPlace: { race: 0, knockout: 0, duel: 0, cup: 0 },
   track: 'coast',
   upgrades: {},
@@ -111,6 +114,7 @@ export const defaultSave = (): SaveData => ({
   ...refillMissionsFresh(),
   career: {},
   login: { last: '', day: -1 },
+  mastery: {},
   custom: {},
   trophies: [],
   daily: { last: '', streak: 0 },
@@ -168,6 +172,11 @@ export function sanitize(raw: unknown): SaveData {
     for (const e of CAREER_EVENTS) {
       const v = (r.career as Record<string, unknown>)[e.id];
       if (typeof v === 'number' && v > 0) d.career[e.id] = Math.floor(num(v, 0, 0, 3));
+    }
+  }
+  if (r.mastery && typeof r.mastery === 'object') {
+    for (const [k, v] of Object.entries(r.mastery as Record<string, unknown>)) {
+      if (CARS.some((c) => c.id === k) && typeof v === 'number' && v > 0) d.mastery[k] = Math.floor(num(v, 0, 0, 1e9));
     }
   }
   if (r.login && typeof r.login === 'object') {
@@ -378,6 +387,22 @@ export class Save {
     d.totalCoins += reward;
     this.persist();
     return { stars, best: Math.max(stars, before), newStars, reward };
+  }
+
+  /** Car mastery: add the run's distance to the car and pay for any levels reached. */
+  recordMastery(carId: string, metres: number): { car: string; level: number; prev: number; reward: number; progress: number } {
+    const d = this.data;
+    const before = d.mastery[carId] ?? 0;
+    const after = before + Math.max(0, Math.floor(metres));
+    d.mastery[carId] = after;
+    const prev = masteryLevel(before);
+    const level = masteryLevel(after);
+    let reward = 0;
+    for (let lv = prev + 1; lv <= level; lv++) reward += masteryReward(lv);
+    d.coins += reward;
+    d.totalCoins += reward;
+    this.persist();
+    return { car: carId, level, prev, reward, progress: masteryProgress(after) };
   }
 
   /** Has today's login reward not been claimed yet? */

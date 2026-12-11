@@ -1,4 +1,4 @@
-import { BufferGeometry, Color, CylinderGeometry, DodecahedronGeometry, PlaneGeometry, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, Color, CylinderGeometry, DodecahedronGeometry, PlaneGeometry, Vector3 } from 'three';
 import { Rng } from '../core/math';
 import { beam, box, merge, paint, rawGeometry } from './geo';
 import { ROAD_HALF } from './Track';
@@ -276,34 +276,115 @@ export function antennaGeometry(): BufferGeometry {
 export function pineGeometry(seed = 5): BufferGeometry {
   const rng = new Rng(seed);
   const parts: BufferGeometry[] = [];
-  const trunk = new CylinderGeometry(0.16, 0.26, 2.6, 6);
-  trunk.translate(0, 1.3, 0);
+  const trunk = new CylinderGeometry(0.12, 0.28, 3.2, 7);
+  trunk.translate(0, 1.6, 0);
   parts.push(paint(trunk, '#4a3626'));
-  const tiers = 4;
+  // drooping, jagged branch skirts: dark and dense near the trunk, lighter at the tips
+  const base = new Color('#25502f');
+  const dark = base.clone().multiplyScalar(0.42);
+  const tip = new Color('#3f7440');
+  const tiers = 6;
+  const seg = 14;
   for (let i = 0; i < tiers; i++) {
     const t = i / (tiers - 1);
-    const r = 2.3 * (1 - t * 0.68) + rng.range(-0.15, 0.15);
-    const h = 3.4 - t * 0.9;
-    const cone = new CylinderGeometry(0, r, h, 9, 1);
-    cone.translate(rng.range(-0.08, 0.08), 2.2 + i * 1.9 + h / 2, rng.range(-0.08, 0.08));
-    const c = new Color('#24502e').multiplyScalar(0.82 + t * 0.3);
-    parts.push(paint(cone, c));
+    const r = 2.5 * (1 - t * 0.78) + rng.range(-0.12, 0.12);
+    const h = 2.9 - t * 1.1;
+    const cone = new CylinderGeometry(0, r, h, seg, 2);
+    const p = cone.getAttribute('position');
+    const n = cone.getAttribute('normal');
+    const col = new Float32Array(p.count * 3);
+    const c = new Color();
+    const jag = rng.range(0, 1);
+    for (let v = 0; v < p.count; v++) {
+      let x = p.getX(v);
+      let y = p.getY(v);
+      let z = p.getZ(v);
+      const rr = Math.hypot(x, z);
+      const ang = Math.atan2(z, x);
+      const k = Math.round(((ang + Math.PI) / (Math.PI * 2)) * seg + jag * 3);
+      if (rr > 1e-4) {
+        // alternate long and short branches, tips droop
+        const out = k % 2 ? 1.16 : 0.84;
+        const f = rr / r;
+        x *= 1 + (out - 1) * f;
+        z *= 1 + (out - 1) * f;
+        y -= f * f * r * (k % 2 ? 0.22 : 0.1);
+      }
+      p.setXYZ(v, x, y, z);
+      // soft, rounded lighting: normals point outwards and up
+      const nl = Math.hypot(x, r * 0.7, z) || 1;
+      n.setXYZ(v, x / nl, (r * 0.7) / nl, z / nl);
+      const f = Math.min(1, Math.hypot(x, z) / r);
+      const under = y < -h / 2 + 0.05 && f < 0.98 ? 1 : 0;
+      c.copy(dark).lerp(base, Math.min(1, f * 1.4)).lerp(tip, Math.max(0, f - 0.65) * 1.6);
+      if (under) c.copy(dark).multiplyScalar(0.8);
+      col[v * 3] = c.r * (0.94 + t * 0.12);
+      col[v * 3 + 1] = c.g * (0.94 + t * 0.12);
+      col[v * 3 + 2] = c.b;
+    }
+    cone.translate(rng.range(-0.08, 0.08), 2.0 + i * 1.55 + h / 2, rng.range(-0.08, 0.08));
+    cone.setAttribute('color', new BufferAttribute(col, 3));
+    parts.push(cone);
   }
   return merge(parts);
 }
 
-/** Weathered boulder (unit size), sitting on the origin. */
+/** Weathered boulder (unit size), sitting on the origin: lumpy, darker underneath, mossy on top. */
 export function rockGeometry(seed = 9): BufferGeometry {
-  const rng = new Rng(seed);
-  const g = new DodecahedronGeometry(0.6, 1);
+  const g = new DodecahedronGeometry(0.6, 2);
   const p = g.getAttribute('position');
+  // displace by direction so shared corners stay welded
+  const lump = (x: number, y: number, z: number): number =>
+    0.82 + 0.18 * Math.sin(x * 5.1 + 1.3) * Math.cos(z * 4.7 - 0.4) + 0.12 * Math.sin(y * 7.3 + x * 3.1);
   for (let i = 0; i < p.count; i++) {
-    const k = 0.8 + rng.range(0, 0.35);
-    p.setXYZ(i, p.getX(i) * k, Math.max(-0.1, p.getY(i) * k * 0.75), p.getZ(i) * k);
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const k = lump(x + seed * 0.37, y, z);
+    p.setXYZ(i, x * k * 1.15, Math.max(-0.1, y * k * 0.72), z * k);
   }
   g.computeVertexNormals();
-  g.translate(0, 0.18, 0);
-  return merge([paint(g, '#8a857c')]);
+  g.translate(0, 0.16, 0);
+  const n = g.getAttribute('normal');
+  const col = new Float32Array(p.count * 3);
+  const stone = new Color('#6f6b64');
+  const moss = new Color('#4d6b32');
+  const c = new Color();
+  for (let i = 0; i < p.count; i++) {
+    const up = n.getY(i);
+    const y = p.getY(i);
+    c.copy(stone).multiplyScalar(0.7 + 0.45 * Math.min(1, Math.max(0, y + 0.2)));
+    c.lerp(moss, Math.max(0, up - 0.55) * 1.6);
+    col[i * 3] = c.r;
+    col[i * 3 + 1] = c.g;
+    col[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new BufferAttribute(col, 3));
+  return merge([g]);
+}
+
+/** Low leafy shrub (about 1.6 m across): a few squashed lumps, darker inside. */
+export function bushGeometry(seed = 21): BufferGeometry {
+  const rng = new Rng(seed);
+  const parts: BufferGeometry[] = [];
+  for (let i = 0; i < 4; i++) {
+    const r = rng.range(0.45, 0.7);
+    const g = new DodecahedronGeometry(r, 1);
+    g.scale(1, 0.7, 1);
+    g.translate(rng.range(-0.45, 0.45), r * 0.5, rng.range(-0.45, 0.45));
+    const p = g.getAttribute('position');
+    const col = new Float32Array(p.count * 3);
+    const c = new Color();
+    for (let v = 0; v < p.count; v++) {
+      c.set('#2f5a2c').multiplyScalar(0.6 + 0.6 * Math.min(1, p.getY(v) / (r * 1.1)));
+      col[v * 3] = c.r;
+      col[v * 3 + 1] = c.g;
+      col[v * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new BufferAttribute(col, 3));
+    parts.push(g);
+  }
+  return merge(parts);
 }
 
 /** Tunnel headwall: a concrete portal face around the opening (local X across the road). */

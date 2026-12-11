@@ -26,7 +26,7 @@ import {
 } from 'three';
 import { GlowPoints } from '../fx/Glows';
 import { Rng, hash01 } from '../core/math';
-import { patchMaterial } from './fog';
+import { fogUniforms, patchMaterial } from './fog';
 import {
   billboardGeometry,
   boatGeometry,
@@ -37,6 +37,7 @@ import {
   palmGeometry,
   pineGeometry,
   rockGeometry,
+  bushGeometry,
   tunnelPortalGeometry,
   roofKitGeometry,
   streetLightGeometry,
@@ -78,6 +79,70 @@ function addFadeIn(shader: { uniforms: Record<string, unknown>; vertexShader: st
           float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
           if (ign > vSpawnA) discard;
         }`,
+    );
+}
+
+const GLSL_NOISE = `
+float h21b(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vnoise2(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21b(i), h21b(i + vec2(1.0, 0.0)), f.x), mix(h21b(i + vec2(0.0, 1.0)), h21b(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm2(vec2 p) { return 0.55 * vnoise2(p) + 0.3 * vnoise2(p * 2.13 + 3.1) + 0.15 * vnoise2(p * 4.37 + 7.7); }`;
+
+/**
+ * Side terrain: grass (green vertex colours) gets patchy colour variation, dry spots and
+ * darker clumps in world space, so hillsides no longer look like flat paint.
+ */
+function terrainHook(shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }): void {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vTW;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>\nvarying vec3 vTW;\n${GLSL_NOISE}`)
+    .replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      #if defined( USE_COLOR )
+      float green = smoothstep(0.02, 0.08, vColor.g - max(vColor.r, vColor.b));
+      if (green > 0.0) {
+        float big = fbm2(vTW.xz * 0.025);
+        float mid = vnoise2(vTW.xz * 0.17);
+        float fine = vnoise2(vTW.xz * 1.3);
+        vec3 g = diffuseColor.rgb;
+        g *= 0.78 + 0.4 * big;
+        g = mix(g, g * vec3(1.35, 1.15, 0.6), smoothstep(0.6, 0.85, mid) * 0.7);
+        g *= 0.88 + 0.22 * fine;
+        diffuseColor.rgb = mix(diffuseColor.rgb, g, green);
+      } else {
+        // rock, sand and concrete: gentle large-scale variation only
+        diffuseColor.rgb *= 0.9 + 0.2 * fbm2(vTW.xz * 0.04);
+      }
+      #endif`,
+    );
+}
+
+/** Trees and rocks: per-instance colour variation and a gentle wind sway (with the fade-in). */
+function natureHook(shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }): void {
+  addFadeIn(shader);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying float vTint;')
+    .replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      float hs = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
+      vTint = hs;
+      float sway = position.y * position.y * 0.0028;
+      float ph = instanceMatrix[3].x * 0.11 + instanceMatrix[3].z * 0.07 + hs * 6.0;
+      transformed.x += sway * (sin(uStreamTime * 1.1 + ph) + 0.35 * sin(uStreamTime * 2.7 + ph * 1.7));
+      transformed.z += sway * 0.6 * sin(uStreamTime * 1.4 + ph * 1.3);`,
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vTint;')
+    .replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      diffuseColor.rgb *= mix(vec3(0.82, 0.9, 0.86), vec3(1.14, 1.1, 0.88), vTint);`,
     );
 }
 
@@ -322,6 +387,7 @@ export class World {
   private palms!: SlotInstancer;
   private pines!: SlotInstancer;
   private rocks!: SlotInstancer;
+  private bushes!: SlotInstancer;
   private tunnelLamps!: SlotInstancer;
   private portals!: SlotInstancer;
   private groundProf = new Float32Array(PROFILE_PTS * 2);
@@ -349,7 +415,40 @@ export class World {
   private roadColor = new Color(1, 1, 1);
 
   /** Wet road: darker, glossier, reflects the sky and the lights. */
+  private wetU = { value: 0 };
+
+  /**
+   * Road surface detail on top of the tiled texture: large-scale tone variation (hides
+   * the tiling), darker repair patches, polished wheel paths, and puddles in the rain.
+   */
+  private roadHook(shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }): void {
+    shader.uniforms.uWet = this.wetU;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRW;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vRW;\nuniform float uWet;\n${GLSL_NOISE}`)
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float macro = fbm2(vRW.xz * 0.018);
+        float patchN = vnoise2(vRW.xz * 0.06 + 17.0);
+        float repair = smoothstep(0.66, 0.69, patchN);
+        diffuseColor.rgb *= (0.86 + 0.28 * macro) * mix(1.0, 0.72, repair);
+        float puddle = uWet * smoothstep(0.52, 0.6, fbm2(vRW.xz * 0.09 + 5.0));
+        diffuseColor.rgb *= 1.0 - 0.35 * puddle;`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float lum = dot(diffuseColor.rgb, vec3(0.333));
+        roughnessFactor = clamp(roughnessFactor + (macro - 0.5) * 0.12 - repair * 0.08, 0.04, 1.0);
+        roughnessFactor = mix(roughnessFactor, 0.03, puddle);`,
+      );
+  }
+
   setWet(wet: boolean): void {
+    this.wetU.value = wet ? 1 : 0;
     const m = this.roadMat as MeshStandardMaterial;
     if ('roughness' in m) {
       m.roughness = wet ? 0.22 : 0.78;
@@ -379,8 +478,8 @@ export class World {
     this.roadMat =
       opts.quality === 'low'
         ? patchMaterial(new MeshLambertMaterial({ map: tex.road }))
-        : patchMaterial(new MeshStandardMaterial({ map: tex.road, roughness: 0.78, metalness: 0.05, envMapIntensity: 0.55 }));
-    const sideMat = patchMaterial(new MeshLambertMaterial({ vertexColors: true, map: tex.detail }));
+        : patchMaterial(new MeshStandardMaterial({ map: tex.road, roughness: 0.78, metalness: 0.05, envMapIntensity: 0.55 }), (sh) => this.roadHook(sh), 'road2');
+    const sideMat = patchMaterial(new MeshLambertMaterial({ vertexColors: true, map: tex.detail }), terrainHook, 'terrain2');
 
     for (let i = 0; i < count; i++) {
       const ch = new Chunk(i, this.roadMat, sideMat);
@@ -444,9 +543,10 @@ export class World {
     this.lightPools = add(new SlotInstancer(poolGeom, this.poolMat, slots, 2));
 
     this.palms = add(new SlotInstancer(palmGeometry(), palmMat, slots, Math.round(7 * detail)));
-    const natureMat = patchMaterial(new MeshLambertMaterial({ vertexColors: true }), addFadeIn, 'fog-nature');
+    const natureMat = patchMaterial(new MeshLambertMaterial({ vertexColors: true }), natureHook, 'fog-nature2');
     this.pines = add(new SlotInstancer(pineGeometry(), natureMat, slots, Math.round(16 * detail), false, true));
     this.rocks = add(new SlotInstancer(rockGeometry(), natureMat, slots, Math.round(5 * detail), false, true));
+    this.bushes = add(new SlotInstancer(bushGeometry(), natureMat, slots, Math.round(10 * detail), false, true));
     const tlGeom = new PlaneGeometry(0.5, 2.4);
     tlGeom.rotateX(Math.PI / 2);
     this.tunnelLamps = add(new SlotInstancer(tlGeom, patchMaterial(new MeshBasicMaterial({ color: new Color(2.4, 1.7, 0.9) }), undefined, 'fog-basic'), slots, 8));
@@ -456,13 +556,13 @@ export class World {
     const unitBox = unitBoxGeometry();
     for (const style of facadeStyles) {
       const set = facadeTextures(style, opts.anisotropy, 100 + style);
-      this.owned.push(set.map, set.windows);
+      this.owned.push(set.map, set.windows, set.mask);
       const mat = this.facadeMaterial(set, style, style === FacadeStyle.Glass ? 1 : style === FacadeStyle.Dark ? 0.55 : style === FacadeStyle.Office ? 0.3 : 0.12);
       // room for setback crowns on top of the main blocks
       this.buildings.push(add(new SlotInstancer(unitBox, mat, slots, style === FacadeStyle.Residential ? 9 : 8, true, true)));
     }
     const glassSet = facadeTextures(FacadeStyle.Glass, opts.anisotropy, 211);
-    this.owned.push(glassSet.map, glassSet.windows);
+    this.owned.push(glassSet.map, glassSet.windows, glassSet.mask);
     this.towers = add(new SlotInstancer(towerGeometry(), this.facadeMaterial(glassSet, 10, 1, false), slots, 3, true, true));
     const roofMat = patchMaterial(new MeshLambertMaterial({ vertexColors: true }), addFadeIn, 'fog-roof');
     const kits = opts.quality === 'low' ? 1 : 2;
@@ -495,26 +595,42 @@ export class World {
   }
 
   /**
-   * Instanced facade: tiled facade/window textures in metres, plus (all in the shader)
-   * ground-floor shopfronts with lit windows and a neon sign band, a pale cornice, ground
-   * contact darkening, a sky reflection on glass and the streaming fade-in.
+   * Instanced facade, almost all in the shader:
+   * - tiled facade / lit-window textures in metres;
+   * - interior mapping: every window looks into a 3D room (walls, floor, ceiling,
+   *   furniture, blinds) by ray-casting a box behind the glass, lit from inside at night;
+   * - glass that reflects the real sky colours and glints in the sun (Fresnel);
+   * - ground-floor shopfronts with lit windows and a neon sign band, a pale cornice;
+   * - corner and ground occlusion, rain grime streaks, and the streaming fade-in.
    */
   private facadeMaterial(set: FacadeSet, key: number, glass: number, shops = true): Material {
     const mat = new MeshLambertMaterial({ color: 0xffffff });
     const glow = this.windowGlow;
+    const interiors = this.opts.quality !== 'low';
     return patchMaterial(
       mat,
       (shader) => {
         shader.uniforms.uFacade = { value: set.map };
         shader.uniforms.uWindows = { value: set.windows };
+        shader.uniforms.uMask = { value: set.mask };
         shader.uniforms.uWindowGlow = glow;
         shader.uniforms.uTile = { value: new Vector2(1 / set.tileW, 1 / set.tileH) };
         shader.uniforms.uGlass = { value: glass };
         shader.uniforms.uShops = { value: shops ? 1 : 0 };
+        shader.uniforms.uSunDirR = fogUniforms.uFogSunDir;
+        if (interiors) shader.defines = { ...(shader.defines ?? {}), INTERIORS: '' };
         shader.vertexShader = shader.vertexShader
           .replace(
             '#include <common>',
-            '#include <common>\nuniform vec2 uTile;\nvarying vec2 vFacadeUv;\nvarying float vRoof;\nvarying vec3 vBld;\nvarying float vSeed;',
+            `#include <common>
+            uniform vec2 uTile;
+            varying vec2 vFacadeUv;
+            varying float vRoof;
+            varying vec4 vBld;
+            varying float vSeed;
+            varying vec3 vRoomRay;
+            varying vec3 vWN;
+            varying vec3 vWV;`,
           )
           .replace(
             '#include <begin_vertex>',
@@ -522,12 +638,22 @@ export class World {
             vec3 bsc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
             vec3 bps = position * bsc + vec3(bsc.x * 0.5, 0.0, bsc.z * 0.5);
             float seed = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
-            vFacadeUv = vec2(abs(normal.x) > 0.5 ? bps.z : bps.x, bps.y) * uTile;
+            bool sideX = abs(normal.x) > 0.5;
+            vFacadeUv = vec2(sideX ? bps.z : bps.x, bps.y) * uTile;
             vFacadeUv += vec2(floor(seed * 8.0) * 0.125, floor(fract(seed * 13.0) * 8.0) * 0.125);
             vRoof = step(0.5, normal.y);
-            // x: along the wall (m), y: height above the base (m), z: height below the top (m)
-            vBld = vec3(abs(normal.x) > 0.5 ? bps.z : bps.x, bps.y, bsc.y - bps.y);
-            vSeed = seed;`,
+            // x: along the wall (m), y: height above the base (m), z: height below the top (m), w: wall width (m)
+            vBld = vec4(sideX ? bps.z : bps.x, bps.y, bsc.y - bps.y, sideX ? bsc.z : bsc.x);
+            vSeed = seed;
+            mat3 imF = mat3(modelMatrix) * mat3(instanceMatrix);
+            vec3 wN = normalize(imF * normal);
+            vec3 wT = normalize(imF * (sideX ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+            vec3 wP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+            vec3 V = wP - cameraPosition;
+            // view ray in room units: x along the wall, y up, z into the building
+            vRoomRay = vec3(dot(V, wT) * uTile.x * 8.0, V.y * uTile.y * 8.0, -dot(V, wN) / 3.4);
+            vWN = wN;
+            vWV = V;`,
           );
         shader.fragmentShader = shader.fragmentShader
           .replace(
@@ -535,18 +661,44 @@ export class World {
             `#include <common>
             uniform sampler2D uFacade;
             uniform sampler2D uWindows;
+            uniform sampler2D uMask;
             uniform float uWindowGlow;
             uniform float uGlass;
             uniform float uShops;
+            uniform vec3 uSkyZenith;
+            uniform vec3 uSkyMid;
+            uniform vec3 uSunCol;
+            uniform vec3 uSunDirR;
             varying vec2 vFacadeUv;
             varying float vRoof;
-            varying vec3 vBld;
+            varying vec4 vBld;
             varying float vSeed;
-            vec3 hue3(float h) { return clamp(abs(fract(h + vec3(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }`,
+            varying vec3 vRoomRay;
+            varying vec3 vWN;
+            varying vec3 vWV;
+            vec3 hue3(float h) { return clamp(abs(fract(h + vec3(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }
+            float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+            // cast a ray into a unit room behind the glass; face: 0 back, 1 floor, 2 ceiling, 3 side
+            vec3 roomHit(vec2 rp, vec3 d, out float face) {
+              d.z = max(d.z, 1e-3);
+              vec3 inv = 1.0 / d;
+              float tx = ((d.x > 0.0 ? 1.0 : 0.0) - rp.x) * inv.x;
+              float ty = ((d.y > 0.0 ? 1.0 : 0.0) - rp.y) * inv.y;
+              float tz = inv.z;
+              float t = min(min(tx, ty), tz);
+              face = t == tz ? 0.0 : t == ty ? (d.y < 0.0 ? 1.0 : 2.0) : 3.0;
+              return vec3(rp, 0.0) + d * t;
+            }
+            float vnoise(vec2 p) {
+              vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+              return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+            }`,
           )
           .replace(
             '#include <map_fragment>',
             `float wall = 1.0 - vRoof;
+            // the seed is interpolated: quantise it so hashes stay constant over a building
+            float seedQ = floor(vSeed * 4096.0 + 0.5) / 4096.0;
             vec3 fac = texture2D(uFacade, vFacadeUv).rgb;
             // ground floor shopfronts (below 4.3 m), with a sign band above the glass
             float shop = uShops * wall * step(vBld.y, 4.3) * step(14.0, vBld.y + vBld.z);
@@ -555,32 +707,142 @@ export class World {
             float signB = step(3.35, vBld.y);
             vec3 shopCol = mix(vec3(0.07, 0.08, 0.1) + vec3(0.05) * (1.0 - mull), vec3(0.16, 0.15, 0.17), signB);
             fac = mix(fac, shopCol, shop);
-            // pale cornice at the top and a darker plinth
+            // pale cornice at the top, with a shadow line under it
             float cornice = wall * (1.0 - step(0.75, vBld.z)) * (1.0 - shop);
             fac = mix(fac, vec3(0.78, 0.76, 0.72), cornice);
-            float ao = mix(0.62, 1.0, smoothstep(0.0, 9.0, vBld.y));
-            diffuseColor.rgb *= mix(fac * ao, vec3(0.30, 0.29, 0.31), vRoof);`,
+            fac *= 1.0 - 0.35 * wall * step(0.75, vBld.z) * (1.0 - step(1.1, vBld.z));
+            // occlusion: ground contact, building corners, under the roof edge
+            float edge = min(vBld.x, vBld.w - vBld.x);
+            float ao = mix(0.62, 1.0, smoothstep(0.0, 9.0, vBld.y)) * mix(0.72, 1.0, smoothstep(0.0, 1.6, edge));
+            // weathering: vertical rain streaks and blotches, stronger low down
+            float streak = vnoise(vec2(vBld.x * 1.7 + seedQ * 40.0, vBld.y * 0.06)) * vnoise(vec2(vBld.x * 0.35, vBld.y * 0.4 + seedQ * 9.0));
+            float grime = wall * (1.0 - shop) * (0.16 * streak + 0.07 * (1.0 - smoothstep(0.0, 12.0, vBld.y)));
+            fac *= 1.0 - grime;
+            float gm = 0.0;
+            vec3 roomEmit = vec3(0.0);
+            #ifdef INTERIORS
+            // fine interior detail fades out with distance (it would only shimmer)
+            float near = 1.0 - smoothstep(22.0, 70.0, length(vWV));
+            near *= smoothstep(0.15, 0.5, abs(dot(normalize(vWV), normalize(vWN))));
+            gm = texture2D(uMask, vFacadeUv).r * wall * (1.0 - shop) * (1.0 - cornice);
+            if (gm > 0.004) {
+              vec2 rc = vFacadeUv * 8.0;
+              vec2 rid = floor(rc) + floor(seedQ * 97.0);
+              vec2 rp = fract(rc);
+              vec3 d = vRoomRay;
+              float face;
+              vec3 hp = roomHit(rp, d, face);
+              float rh = h21(rid + seedQ * 31.7);
+              vec3 wallC = mix(vec3(0.8, 0.77, 0.71), hue3(rh * 5.3) * 0.4 + 0.45, 0.3 * step(0.4, fract(rh * 2.3)));
+              vec3 rc3;
+              float lightK = 1.0;
+              if (face < 0.5) {
+                rc3 = wallC * 0.82;
+                float fx = 0.3 + 0.4 * fract(rh * 7.1);
+                // sofa / desk / shelf silhouette against the back wall
+                float furn = near * step(abs(hp.x - fx), 0.16 + 0.12 * fract(rh * 3.3)) * step(hp.y, 0.26 + 0.14 * fract(rh * 11.0));
+                rc3 = mix(rc3, vec3(0.1, 0.09, 0.08) + hue3(rh * 2.1) * 0.1, furn);
+                // a picture or a glowing screen
+                float pic = near * step(abs(hp.x - 1.0 + fx), 0.11) * step(abs(hp.y - 0.58), 0.08) * step(0.45, fract(rh * 5.7));
+                rc3 = mix(rc3, hue3(rh * 9.1) * 0.6 + 0.25, pic);
+                lightK = 1.0 + pic * 1.5 * step(0.8, fract(rh * 4.3));
+              } else if (face < 2.5) {
+                if (face < 1.5) {
+                  rc3 = mix(vec3(0.3, 0.21, 0.14), vec3(0.36, 0.37, 0.4), step(0.5, fract(rh * 3.9)));
+                  rc3 *= 1.0 - 0.15 * near * step(0.5, fract(hp.x * 3.0 + floor(hp.z * 2.0) * 0.5));
+                } else {
+                  rc3 = vec3(0.9, 0.89, 0.86);
+                  // ceiling light panel
+                  lightK = 1.0 + 2.0 * mix(0.3, step(abs(hp.x - 0.5), 0.18) * step(abs(hp.z - 0.45), 0.14), near);
+                }
+              } else {
+                rc3 = wallC * 0.92;
+                // a door or bookcase on some side walls
+                rc3 *= 1.0 - 0.45 * near * step(abs(hp.z - 0.55), 0.14) * step(hp.y, 0.62) * step(0.5, fract(rh * 8.7));
+              }
+              float depthK = 1.0 - 0.45 * clamp(hp.z, 0.0, 1.0);
+              vec3 lit = texture2D(uWindows, vFacadeUv).rgb;
+              float isLit = step(0.04, dot(lit, vec3(0.333)));
+              // blinds pulled part-way down
+              float bl = step(0.55, fract(rh * 13.7)) * (0.12 + 0.55 * fract(rh * 17.3));
+              float blind = step(0.92 - bl, rp.y);
+              vec3 day = rc3 * depthK * 0.2 * (1.0 - 0.85 * uWindowGlow);
+              vec3 night = rc3 * lit * uWindowGlow * (1.3 * depthK * lightK + 0.15);
+              roomEmit = mix(day + night + rc3 * 0.012, (vec3(0.82, 0.78, 0.7) * (0.22 * (1.0 - 0.85 * uWindowGlow)) + lit * uWindowGlow * 0.9), blind);
+              roomEmit *= mix(1.0, 0.25, (1.0 - isLit) * uWindowGlow);
+            }
+            // shopfronts: deep lit stores behind big panes, or a roll-down shutter when closed
+            float sg = shop * (1.0 - signB) * mull * step(0.35, vBld.y) * step(vBld.y, 3.1);
+            float shopOpen = step(0.3, fract(seedQ * 7.31 + floor(vBld.x / 4.5) * 0.37));
+            vec3 shutter = vec3(0.0);
+            if (sg > 0.5) {
+              if (shopOpen > 0.5) {
+                vec2 sp = vec2(fract(vBld.x / 4.5), (vBld.y - 0.35) / 2.75);
+                float sface;
+                vec3 sh3 = roomHit(sp, vRoomRay * vec3(3.0 / 4.5, 3.5 / 2.75, 3.4 / 6.0), sface);
+                float sid = h21(vec2(floor(vBld.x / 4.5), seedQ * 50.0));
+                vec3 sc;
+                if (sface > 1.5 && sface < 2.5) {
+                  sc = vec3(0.95) * (1.0 + 2.0 * mix(0.25, step(0.82, fract(sh3.z * 3.0)) * step(abs(sh3.x - 0.5), 0.35), near));
+                } else if (sface > 0.5 && sface < 1.5) {
+                  sc = mix(vec3(0.62, 0.6, 0.57), vec3(0.5, 0.49, 0.47), near * step(0.5, fract(floor(sh3.x * 5.0) * 0.5 + floor(sh3.z * 4.0) * 0.5)));
+                } else {
+                  // shelves stocked with products on the back and side walls
+                  // tall shelving units in the shop's colour, with a lighter shelf line
+                  float along = sface < 0.5 ? sh3.x : sh3.z;
+                  float unit = step(0.18, fract(along * 2.0)) * step(sh3.y, 0.72);
+                  vec3 prod = mix(vec3(0.62, 0.6, 0.56), hue3(sid * 5.0) * 0.3 + 0.38, unit);
+                  sc = mix(prod, vec3(0.86, 0.84, 0.8), unit * near * step(fract(sh3.y * 3.0), 0.1));
+                  // counter near the back
+                  sc = mix(sc, vec3(0.2, 0.17, 0.15) + hue3(sid) * 0.1, step(sface, 0.5) * step(sh3.y, 0.3) * step(abs(sh3.x - 0.35 - 0.3 * sid), 0.2));
+                }
+                vec3 tint = mix(vec3(1.0, 0.86, 0.66), vec3(0.86, 0.94, 1.0), step(0.5, fract(sid * 3.1)));
+                roomEmit = sc * tint * (0.28 + 0.2 * uWindowGlow) * (1.0 - 0.45 * clamp(sh3.z, 0.0, 1.0));
+                gm = 1.0;
+              } else {
+                shutter = vec3(0.36, 0.37, 0.39) * (0.82 + 0.18 * step(0.5, fract(vBld.y * 7.0))) * (0.85 + 0.15 * vnoise(vBld.xy * vec2(2.0, 0.5)));
+              }
+            }
+            if (sg > 0.5 && shopOpen < 0.5) fac = shutter;
+            #endif
+            vec3 base = mix(fac * ao, vec3(0.30, 0.29, 0.31), vRoof);
+            diffuseColor.rgb *= mix(base, vec3(0.035, 0.04, 0.05), gm);`,
           )
           .replace(
             '#include <emissivemap_fragment>',
             `#include <emissivemap_fragment>
-            vec3 win = texture2D(uWindows, vFacadeUv).rgb * (1.0 - shop) * (1.0 - cornice);
+            vec3 win = texture2D(uWindows, vFacadeUv).rgb * (1.0 - shop) * (1.0 - cornice) * (1.0 - gm);
             totalEmissiveRadiance += win * uWindowGlow * wall;
             // shops glow warm at night; sign bands carry a neon colour per building
-            float shopLit = shop * mull * (1.0 - signB) * step(0.55, fract(vSeed * 7.31 + floor(vBld.x / 4.5) * 0.37)) * (0.45 + 0.55 * smoothstep(0.3, 3.2, vBld.y));
+            #ifndef INTERIORS
+            float shopLit = shop * mull * (1.0 - signB) * step(0.55, fract(seedQ * 7.31 + floor(vBld.x / 4.5) * 0.37)) * (0.45 + 0.55 * smoothstep(0.3, 3.2, vBld.y));
             totalEmissiveRadiance += shopLit * vec3(1.0, 0.7, 0.42) * (0.03 + 0.13 * uWindowGlow);
-            float signLit = shop * signB * step(3.5, vBld.y) * step(vBld.y, 4.15) * step(0.25, fract(vBld.x / 9.0 + vSeed));
-            totalEmissiveRadiance += signLit * hue3(vSeed * 3.7) * (0.12 + 0.42 * uWindowGlow);
-            #ifdef USE_FOG
-            // sky reflection on glass at grazing angles (not on lit windows)
-            float fres = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
-            float refl = uGlass * wall * (1.0 - shop) * (1.0 - min(1.0, dot(win, vec3(1.5))));
-            totalEmissiveRadiance += skyFogColor(vFogWorldDir) * fres * refl * 0.55;
-            #endif`,
+            #endif
+            float signLit = shop * signB * step(3.5, vBld.y) * step(vBld.y, 4.15) * step(0.25, fract(vBld.x / 9.0 + seedQ));
+            totalEmissiveRadiance += signLit * hue3(seedQ * 3.7) * (0.12 + 0.42 * uWindowGlow);
+            // glass: Fresnel reflection of the sky (mid band to zenith) and a sun glint
+            vec3 vdir = normalize(vWV);
+            vec3 rdir = reflect(vdir, normalize(vWN));
+            float cosv = clamp(dot(-vdir, normalize(vWN)), 0.0, 1.0);
+            float fres = 0.04 + 0.96 * pow(1.0 - cosv, 5.0);
+            // panes are never perfectly flat: jitter the reflection per pane
+            vec2 pane = floor(vFacadeUv * vec2(16.0, 8.0));
+            float pj = h21(pane + seedQ * 17.0) - 0.5;
+            float ry = rdir.y + pj * 0.14;
+            vec3 skyR = mix(uSkyMid, uSkyZenith, smoothstep(0.1, 0.7, ry));
+            skyR += uSunCol * pow(max(dot(rdir, uSunDirR), 0.0), 300.0) * 6.0;
+            // low reflections hit the buildings across the street: dark, with lit windows at night
+            float oppo = 1.0 - smoothstep(0.08, 0.42, ry);
+            float litDots = step(0.7, h21(floor(vec2(vBld.x * 0.7, vBld.y * 0.55)) + seedQ * 7.0)) * uWindowGlow;
+            vec3 cityR = mix(uSkyMid * 0.22 + vec3(0.03), vec3(1.0, 0.8, 0.55) * 0.2, litDots * 0.6);
+            skyR = mix(skyR, cityR, oppo * 0.85);
+            float glassAmt = max(gm, uGlass * (1.0 - min(1.0, dot(win, vec3(1.5)))) * (1.0 - shop)) * wall;
+            float rk = glassAmt * mix(0.08 + 0.22 * (1.0 - gm), 1.0, fres);
+            totalEmissiveRadiance += roomEmit * gm * (1.0 - 0.9 * fres) + skyR * 0.6 * rk;`,
           );
         addFadeIn(shader);
       },
-      'facade-' + key,
+      'facade-' + key + (interiors ? '-int' : ''),
     );
   }
 
@@ -1057,6 +1319,16 @@ export class World {
       const h = this.groundAt(s, side, la);
       const k = rng.range(0.75, 1.45);
       this.pines.add(this.place(s, side * (ROAD_HALF + la), h - 0.2, rng.range(0, 6.28), k, k * rng.range(0.9, 1.25), k));
+    }
+    // undergrowth: shrubs along the verge and between the trees
+    const nb = q === 'low' ? 3 : 8;
+    for (let i = 0; i < nb; i++) {
+      const s = s0 + rng.range(0, CHUNK_LEN);
+      if (this.track.biomeAt(s) !== Biome.Forest) continue;
+      const side = rng.chance(0.75) ? 1 : -1;
+      const la = side > 0 ? rng.range(5, 40) : rng.range(4.5, 9);
+      const k = rng.range(0.7, 1.6);
+      this.bushes.add(this.place(s, side * (ROAD_HALF + la), this.groundAt(s, side, la) - 0.1, rng.range(0, 6.28), k, k * rng.range(0.8, 1.2), k));
     }
     for (let i = 0; i < 3; i++) {
       if (!rng.chance(0.55)) continue;
