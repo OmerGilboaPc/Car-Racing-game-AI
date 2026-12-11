@@ -31,6 +31,8 @@ export const MISSION_POOL: MissionDef[] = [
   { id: 'ta', text: 'Pass 5 checkpoints in one Time Attack', target: 5, reward: 220, kind: 'max', metric: (r) => (r.mode === 'timeattack' ? r.checkpoints : 0) },
   { id: 'thrill', text: 'Score 25,000 in Thrill Ride', target: 25000, reward: 240, kind: 'max', metric: (r) => (r.mode === 'nearmiss' ? r.score : 0) },
   { id: 'daily', text: 'Clear a Daily Challenge', target: 1, reward: 200, kind: 'sum', metric: (r) => (r.daily?.cleared ? 1 : 0) },
+  { id: 'stars', text: 'Earn 3 career stars', target: 3, reward: 220, kind: 'sum', metric: (r) => r.career?.newStars ?? 0 },
+  { id: 'forest', text: 'Drive 15 km on the forest tracks', target: 15000, reward: 200, kind: 'sum', metric: (r) => (r.track === 'alpine' || r.track === 'lakeside' ? r.distance : 0), unit: 'km' },
   { id: 'races', text: 'Finish 5 races of any kind', target: 5, reward: 160, kind: 'sum', metric: () => 1 },
 ];
 

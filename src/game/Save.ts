@@ -4,6 +4,9 @@ import type { QualityLevel } from '../core/Engine';
 import { ACTIVE_MISSIONS, levelInfo, missionById, progressMissions, refillMissions, runXp, type MissionReport, type MissionState } from './Missions';
 import type { RunResult } from './Run';
 import { TROPHIES, newTrophies } from './Trophies';
+import { customCost, sanitizeCustom, type CarCustom } from './paint';
+import { CAREER_EVENTS, starsFor, tierOf, type CareerEvent } from './Career';
+import { LOGIN_REWARDS, type LoginReward } from './LoginReward';
 import { DAILY_REWARD } from './Run';
 import { dayKey, prevDayKey } from './Daily';
 import { BOOSTER_IDS, BOOSTER_MAX, BOOSTERS, type BoosterId } from './boosters';
@@ -53,6 +56,12 @@ export interface SaveData {
   missions: MissionState[];
   /** how many missions have been handed out (picks the next ones) */
   missionCounter: number;
+  /** career stars per event id */
+  career: Record<string, number>;
+  /** daily login calendar: last claimed day and the calendar day (0..6) it paid */
+  login: { last: string; day: number };
+  /** paint shop jobs per car id */
+  custom: Record<string, CarCustom>;
   /** trophy ids unlocked */
   trophies: string[];
   /** daily challenge: last cleared day (YYYY-MM-DD) and the run of consecutive days */
@@ -96,10 +105,13 @@ export const defaultSave = (): SaveData => ({
   bestPlace: { race: 0, knockout: 0, duel: 0, cup: 0 },
   track: 'coast',
   upgrades: {},
-  boosters: { launch: 1, tank: 1, shield: 1, coins: 0 },
+  boosters: { launch: 1, tank: 1, shield: 1, overdrive: 0, coins: 0, xp: 1 },
   equipped: [],
   xp: 0,
   ...refillMissionsFresh(),
+  career: {},
+  login: { last: '', day: -1 },
+  custom: {},
   trophies: [],
   daily: { last: '', streak: 0 },
   wins: 0,
@@ -151,6 +163,23 @@ export function sanitize(raw: unknown): SaveData {
     const refill = refillMissions(list.slice(0, ACTIVE_MISSIONS), d.missionCounter);
     d.missions = refill.active;
     d.missionCounter = refill.counter;
+  }
+  if (r.career && typeof r.career === 'object') {
+    for (const e of CAREER_EVENTS) {
+      const v = (r.career as Record<string, unknown>)[e.id];
+      if (typeof v === 'number' && v > 0) d.career[e.id] = Math.floor(num(v, 0, 0, 3));
+    }
+  }
+  if (r.login && typeof r.login === 'object') {
+    const l = r.login as Partial<SaveData['login']>;
+    if (typeof l.last === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(l.last)) d.login.last = l.last;
+    d.login.day = Math.floor(num(l.day, -1, -1, LOGIN_REWARDS.length - 1));
+  }
+  if (r.custom && typeof r.custom === 'object') {
+    for (const c of CARS) {
+      const v = sanitizeCustom((r.custom as Record<string, unknown>)[c.id]);
+      if (v) d.custom[c.id] = v;
+    }
   }
   if (Array.isArray(r.trophies)) d.trophies = TROPHIES.filter((t) => r.trophies!.includes(t.id)).map((t) => t.id);
   if (r.daily && typeof r.daily === 'object') {
@@ -323,7 +352,7 @@ export class Save {
     d.missions = refill.active;
     d.missionCounter = refill.counter;
     let bonusCoins = 0;
-    let xp = runXp(r) + extraXp;
+    let xp = (runXp(r) + extraXp) * (r.xpMult ?? 1);
     for (const m of completed) {
       bonusCoins += m.reward;
       xp += 100;
@@ -335,6 +364,63 @@ export class Save {
     d.totalCoins += bonusCoins;
     this.persist();
     return { completed: completed.map((m) => ({ text: m.text, reward: m.reward })), xp, levelBefore: before, levelAfter: after, bonusCoins };
+  }
+
+  /** Career: keep the best stars for an event and pay for each new one. */
+  recordEvent(e: CareerEvent, r: RunResult): { stars: number; best: number; newStars: number; reward: number } {
+    const d = this.data;
+    const stars = starsFor(e, r);
+    const before = d.career[e.id] ?? 0;
+    const newStars = Math.max(0, stars - before);
+    const reward = newStars * (tierOf(e.id)?.coins ?? 40);
+    if (stars > before) d.career[e.id] = stars;
+    d.coins += reward;
+    d.totalCoins += reward;
+    this.persist();
+    return { stars, best: Math.max(stars, before), newStars, reward };
+  }
+
+  /** Has today's login reward not been claimed yet? */
+  loginPending(day = dayKey()): boolean {
+    return this.data.login.last !== day;
+  }
+
+  /** The calendar day (0..6) today's claim would pay. */
+  loginDay(day = dayKey()): number {
+    const l = this.data.login;
+    if (l.last === day) return l.day;
+    return l.last === prevDayKey(day) ? (l.day + 1) % LOGIN_REWARDS.length : 0;
+  }
+
+  /** Claim today's login reward (once a day). */
+  claimLogin(day = dayKey()): { day: number; reward: LoginReward } | null {
+    if (!this.loginPending(day)) return null;
+    const i = this.loginDay(day);
+    const reward = LOGIN_REWARDS[i];
+    const d = this.data;
+    d.login = { last: day, day: i };
+    d.coins += reward.coins;
+    d.totalCoins += reward.coins;
+    if (reward.booster) d.boosters[reward.booster] = Math.min(BOOSTER_MAX, d.boosters[reward.booster] + 1);
+    this.persist();
+    return { day: i, reward };
+  }
+
+  customOf(id: string): CarCustom {
+    return { ...this.data.custom[id] };
+  }
+
+  /** Buy a paint job for an owned car; returns false if it cannot be afforded. */
+  applyCustom(id: string, next: CarCustom): boolean {
+    if (!this.isUnlocked(id)) return false;
+    const clean = sanitizeCustom(next) ?? {};
+    const cost = customCost(this.customOf(id), clean);
+    if (this.data.coins < cost) return false;
+    this.data.coins -= cost;
+    if (Object.keys(clean).length) this.data.custom[id] = clean;
+    else delete this.data.custom[id];
+    this.persist();
+    return true;
   }
 
   /** Daily challenge: pay the reward on the first clear of `day`. */

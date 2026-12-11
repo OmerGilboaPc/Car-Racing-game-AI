@@ -331,10 +331,10 @@ export class Environment {
     this.setDrawDistance(drawDistance);
 
     this.sun.color.copy(p.sunColor);
-    this.sun.intensity = p.sunIntensity;
+    this.sun.intensity = p.sunIntensity * (1 - 0.88 * this.shade);
     this.hemi.color.copy(p.hemiSky);
     this.hemi.groundColor.copy(p.hemiGround);
-    this.hemi.intensity = p.hemiIntensity;
+    this.hemi.intensity = p.hemiIntensity * (1 - 0.72 * this.shade);
     this.renderer.toneMappingExposure = p.exposure;
     this.buildEnvMap();
   }
@@ -365,6 +365,16 @@ export class Environment {
   }
 
   /** Keep sky/water centred on the camera and the shadow frustum on the focus object. */
+  /** 0 = open air, 1 = deep inside a tunnel: sun and sky light fade out. */
+  private shade = 0;
+  setShade(k: number): void {
+    if (Math.abs(k - this.shade) < 1e-3) return;
+    this.shade = k;
+    const p = this.preset;
+    this.sun.intensity = p.sunIntensity * (1 - 0.88 * k);
+    this.hemi.intensity = p.hemiIntensity * (1 - 0.72 * k);
+  }
+
   update(time: number, cameraPos: Vector3, focus: Object3D | Vector3): void {
     this.skyMat.uniforms.uTime.value = time;
     this.waterMat.uniforms.uTime.value = time;

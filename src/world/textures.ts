@@ -206,6 +206,7 @@ export const enum FacadeStyle {
   Office = 1,
   Residential = 2,
   Dark = 3,
+  Brick = 4,
 }
 
 /**
@@ -349,6 +350,45 @@ export function facadeTextures(style: FacadeStyle, anisotropy: number, seed: num
         }
         ctx.fillStyle = '#4d525d';
         ctx.fillRect(0, f * fh, S, 3);
+      }
+      break;
+    }
+    case FacadeStyle.Brick: {
+      // warm brick with white-framed sash windows and string courses
+      ctx.fillStyle = '#a5523c';
+      ctx.fillRect(0, 0, S, S);
+      for (let y = 0; y < S; y += 6) {
+        const off = (y / 6) % 2 ? 0 : 7;
+        for (let x = -off; x < S; x += 14) {
+          const v = rng.range(-18, 18);
+          ctx.fillStyle = `rgb(${165 + v},${82 + v * 0.6},${60 + v * 0.4})`;
+          ctx.fillRect(x + 1, y + 1, 12, 4);
+        }
+      }
+      for (let f = 0; f < floors; f++) {
+        const y = f * fh;
+        ctx.fillStyle = '#d8cfc0';
+        ctx.fillRect(0, y + fh - 5, S, 5);
+        for (let b = 0; b < bays; b++) {
+          const ww = bw * 0.46;
+          const wh = fh * 0.6;
+          const wx = b * bw + (bw - ww) / 2;
+          const wy = y + fh * 0.16;
+          ctx.fillStyle = '#efe9df';
+          ctx.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
+          ctx.fillStyle = '#28303a';
+          ctx.fillRect(wx, wy, ww, wh);
+          ctx.fillStyle = '#efe9df';
+          ctx.fillRect(wx, wy + wh / 2 - 1.5, ww, 3);
+          ctx.fillRect(wx + ww / 2 - 1.5, wy, 3, wh);
+          ctx.fillStyle = 'rgba(190,210,235,0.28)';
+          ctx.fillRect(wx + 2, wy + 2, ww / 2 - 4, wh / 2 - 4);
+          if (rng.chance(litChance + 0.06)) {
+            cte.fillStyle = litColor();
+            cte.globalAlpha = rng.range(0.6, 1);
+            cte.fillRect(wx + 1, wy + 1, ww - 2, wh - 2);
+          }
+        }
       }
       break;
     }

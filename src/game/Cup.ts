@@ -1,4 +1,7 @@
-import { TRACKS, type TrackId } from '../world/Track';
+import type { TrackId } from '../world/Track';
+
+/** The championship calendar: one Street Race on each of these tracks. */
+export const CUP_TRACKS: readonly TrackId[] = ['coast', 'alpine', 'downtown', 'lakeside', 'expressway'];
 
 /** Championship points for finishing places 1..8. */
 export const CUP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
@@ -14,14 +17,14 @@ export interface CupRow {
   last: number;
 }
 
-/** A four-round championship, one Street Race on every track. */
+/** A five-round championship, one Street Race per calendar track. */
 export class Cup {
   round = 0;
-  readonly rounds = TRACKS.length;
+  readonly rounds = CUP_TRACKS.length;
   private table = new Map<string, CupRow>();
 
   get track(): TrackId {
-    return TRACKS[Math.min(this.round, this.rounds - 1)].id;
+    return CUP_TRACKS[Math.min(this.round, this.rounds - 1)];
   }
 
   get done(): boolean {

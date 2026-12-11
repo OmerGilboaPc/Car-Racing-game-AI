@@ -1,4 +1,5 @@
-import { Color, Euler, Group, Matrix4, MeshBasicMaterial, Vector3 } from 'three';
+import { AdditiveBlending, Color, Euler, Group, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Vector3 } from 'three';
+import { radialTexture } from '../world/textures';
 import { clamp, damp } from '../core/math';
 import { GlowPoints } from '../fx/Glows';
 import type { ParticleSystem } from '../fx/Particles';
@@ -41,8 +42,34 @@ export class PlayerCar {
   /** 0..1 visibility blink while invulnerable */
   ghost = 0;
 
+  /** underglow neon (hidden when off) */
+  private neon: Mesh;
+  private neonMat: MeshBasicMaterial;
+  private neonColor = new Color();
+
   constructor(private flames: ParticleSystem, private smoke: ParticleSystem) {
     this.group.add(this.glows.points);
+    this.neonMat = new MeshBasicMaterial({
+      map: radialTexture('rgba(255,255,255,1)', 'rgba(255,255,255,0)', 128, 1.4),
+      transparent: true,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const g = new PlaneGeometry(1, 1);
+    g.rotateX(-Math.PI / 2);
+    this.neon = new Mesh(g, this.neonMat);
+    this.neon.position.y = 0.03;
+    this.neon.renderOrder = 2;
+    this.neon.visible = false;
+  }
+
+  /** Underglow colour ('' or undefined = off). */
+  setNeon(hex: string | undefined): void {
+    this.neon.visible = !!hex;
+    if (hex) this.neonColor.set(hex);
   }
 
   setModel(model: CarModel): void {
@@ -54,6 +81,8 @@ export class PlayerCar {
     model.chassis.rotation.set(0, 0, 0);
     model.chassis.position.set(0, 0, 0);
     this.group.add(model.root);
+    model.root.add(this.neon);
+    this.neon.scale.set(model.halfW * 2 + 1.5, 1, model.halfL * 2 + 1.6);
   }
 
   /** Put the car at track position (s frame F, lateral x) with heading offset. */
@@ -100,6 +129,12 @@ export class PlayerCar {
     for (const w of model.wheels) {
       w.spin.rotation.x += spinRate * dt;
       if (w.front) w.pivot.rotation.y = -sim.steer * (0.45 - 0.22 * Math.min(1, sim.v / 70));
+    }
+
+    // underglow: gentle pulse, stronger at night
+    if (this.neon.visible) {
+      const k = (this.headlights ? 1.5 : 0.6) * (0.85 + 0.15 * Math.sin(this.time * 3));
+      this.neonMat.color.copy(this.neonColor).multiplyScalar(k);
     }
 
     // brake lights

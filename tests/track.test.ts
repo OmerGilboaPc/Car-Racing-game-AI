@@ -100,6 +100,21 @@ describe('procedural track', () => {
     expect(stats.get('dawn')!.curv).toBeGreaterThan(stats.get('harbor')!.curv);
   });
 
+  it('builds forests and tunnels on the new tracks', () => {
+    const F = new Frame();
+    const count = (id: string, b: Biome): number => {
+      const t = new Track(11, TRACKS.find((p) => p.id === id)!);
+      let n = 0;
+      for (let s = 0; s < 12000; s += SEG * 5) if (t.frameAt(s, F).biome === b) n++;
+      return n;
+    };
+    expect(count('alpine', Biome.Forest)).toBeGreaterThan(100);
+    expect(count('alpine', Biome.Tunnel)).toBeGreaterThan(20);
+    expect(count('expressway', Biome.Tunnel)).toBeGreaterThan(20);
+    expect(count('lakeside', Biome.Forest)).toBeGreaterThan(100);
+    expect(count('coast', Biome.Tunnel)).toBe(0);
+  });
+
   it('keeps the start of the road valid while querying up to its window ahead', () => {
     const t = new Track(3);
     const F = new Frame();

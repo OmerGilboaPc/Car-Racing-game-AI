@@ -77,8 +77,14 @@ export interface RunResult {
   traps: number[];
   /** daily challenge target score (0 = not a daily) */
   target: number;
+  /** track the run was on (set by the game) */
+  track?: string;
+  /** 2 when the XP doubler booster was used */
+  xpMult?: number;
   /** daily challenge: coins paid for the first clear today */
   daily?: { cleared: boolean; reward: number; streak: number };
+  /** career event result: stars this run, best so far, newly earned stars and their coins */
+  career?: { event: string; stars: number; best: number; newStars: number; reward: number };
   /** trophies unlocked by this run */
   trophies?: Array<{ name: string; reward: number }>;
   /** championship: standings after this round */
@@ -96,6 +102,8 @@ export class Run {
   shield = 0;
   /** coin multiplier (coin doubler booster) */
   coinMult = 1;
+  /** XP multiplier (XP doubler booster) */
+  xpMult = 1;
   /** finishing-place coin multiplier from the AI difficulty */
   placeMult = 1;
   nearMisses = 0;
@@ -287,6 +295,7 @@ export class Run {
       checkpoints: this.checkpoints,
       traps: [...this.traps],
       target: this.target,
+      xpMult: this.xpMult,
       reason,
     };
   }
