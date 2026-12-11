@@ -225,3 +225,96 @@ function setUvRect(g: BufferGeometry, u0: number, v0: number, u1: number, v1: nu
     uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
   }
 }
+
+/**
+ * Rooftop clutter on a unit footprint (scale X/Z to the roof, Y stays in metres):
+ * parapet, AC units, a stair/elevator housing and (variant 1) a water tank. Base at origin.
+ */
+export function roofKitGeometry(variant: number): BufferGeometry {
+  const parts: BufferGeometry[] = [];
+  const rim = '#6f6a66';
+  const t = 0.025;
+  parts.push(box(1, 0.9, t, 0, 0.45, 0.5 - t / 2, rim));
+  parts.push(box(1, 0.9, t, 0, 0.45, -0.5 + t / 2, rim));
+  parts.push(box(t, 0.9, 1, 0.5 - t / 2, 0.45, 0, rim));
+  parts.push(box(t, 0.9, 1, -0.5 + t / 2, 0.45, 0, rim));
+  const rng = new Rng(17 + variant * 31);
+  for (let i = 0; i < 4; i++) {
+    const x = rng.range(-0.32, 0.32);
+    const z = rng.range(-0.32, 0.32);
+    parts.push(box(0.1, 1.2, 0.08, x, 0.6, z, '#9a9ea4'));
+    parts.push(box(0.08, 0.12, 0.06, x, 1.26, z, '#5b6066'));
+  }
+  if (variant === 0) {
+    parts.push(box(0.26, 3.2, 0.2, -0.22, 1.6, 0.18, '#8c8781'));
+    parts.push(box(0.3, 0.2, 0.24, -0.22, 3.3, 0.18, '#5d5a57'));
+  } else {
+    parts.push(box(0.2, 2.6, 0.22, 0.25, 1.3, -0.2, '#8c8781'));
+    const tank = new CylinderGeometry(1.5, 1.5, 3.2, 10);
+    tank.scale(0.07, 1, 0.07);
+    tank.translate(-0.2, 4.6, 0.2);
+    parts.push(paint(tank, '#7b5a40'));
+    for (const [dx, dz] of [[-0.08, -0.08], [0.08, -0.08], [-0.08, 0.08], [0.08, 0.08]]) {
+      parts.push(box(0.02, 3, 0.02, -0.2 + dx, 1.5, 0.2 + dz, '#3d3a38'));
+    }
+    const cone = new CylinderGeometry(0, 1.6, 1, 10);
+    cone.scale(0.075, 1, 0.075);
+    cone.translate(-0.2, 6.7, 0.2);
+    parts.push(paint(cone, '#5a4332'));
+  }
+  return merge(parts);
+}
+
+/** Thin rooftop antenna mast (unit height), base at origin. */
+export function antennaGeometry(): BufferGeometry {
+  const mast = new CylinderGeometry(0.08, 0.22, 1, 5);
+  mast.translate(0, 0.5, 0);
+  return merge([paint(mast, '#c9c6c0'), box(1.4, 0.02, 0.1, 0, 0.55, 0, '#a8a6a0'), box(0.9, 0.02, 0.1, 0, 0.75, 0, '#a8a6a0')]);
+}
+
+/** Conifer: a short trunk under four stacked, slightly irregular cones. Base at origin. */
+export function pineGeometry(seed = 5): BufferGeometry {
+  const rng = new Rng(seed);
+  const parts: BufferGeometry[] = [];
+  const trunk = new CylinderGeometry(0.16, 0.26, 2.6, 6);
+  trunk.translate(0, 1.3, 0);
+  parts.push(paint(trunk, '#4a3626'));
+  const tiers = 4;
+  for (let i = 0; i < tiers; i++) {
+    const t = i / (tiers - 1);
+    const r = 2.3 * (1 - t * 0.68) + rng.range(-0.15, 0.15);
+    const h = 3.4 - t * 0.9;
+    const cone = new CylinderGeometry(0, r, h, 9, 1);
+    cone.translate(rng.range(-0.08, 0.08), 2.2 + i * 1.9 + h / 2, rng.range(-0.08, 0.08));
+    const c = new Color('#24502e').multiplyScalar(0.82 + t * 0.3);
+    parts.push(paint(cone, c));
+  }
+  return merge(parts);
+}
+
+/** Weathered boulder (unit size), sitting on the origin. */
+export function rockGeometry(seed = 9): BufferGeometry {
+  const rng = new Rng(seed);
+  const g = new DodecahedronGeometry(0.6, 1);
+  const p = g.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    const k = 0.8 + rng.range(0, 0.35);
+    p.setXYZ(i, p.getX(i) * k, Math.max(-0.1, p.getY(i) * k * 0.75), p.getZ(i) * k);
+  }
+  g.computeVertexNormals();
+  g.translate(0, 0.18, 0);
+  return merge([paint(g, '#8a857c')]);
+}
+
+/** Tunnel headwall: a concrete portal face around the opening (local X across the road). */
+export function tunnelPortalGeometry(): BufferGeometry {
+  const conc = '#9c968c';
+  const dark = '#6b665f';
+  const half = ROAD_HALF + 1.6;
+  const parts: BufferGeometry[] = [];
+  parts.push(box(half * 2 + 6, 7.5, 1.6, 0, 8.4 + 3.75, 0, conc));
+  parts.push(box(half * 2 + 6, 0.6, 2.2, 0, 8.4 + 7.5, 0, dark));
+  for (const sx of [-1, 1]) parts.push(box(3, 16, 1.6, sx * (half + 1.5), 8, 0, conc));
+  parts.push(box(half * 2, 0.5, 1.9, 0, 8.3, 0, dark));
+  return merge(parts);
+}

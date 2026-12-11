@@ -15,15 +15,30 @@ enabled, see [Deployment](#deploying-to-github-pages)).
 
 ## Features
 
-- **Procedural coastal city.** An endless, curving highway that moves between a palm-lined
-  seaside promenade, a downtown canyon of glass towers and a cable-stayed bridge over the bay.
+- **Procedural world.** An endless, curving highway that moves between five biomes:
+  - a palm-lined seaside promenade;
+  - a downtown canyon of glass towers;
+  - a cable-stayed bridge over the bay;
+  - pine forest on rolling hills above a rocky shore;
+  - lit road tunnels bored through the hills, with portals, lamp rows and real darkness inside.
+
   It has a sky shader with sun, clouds and a city skyline, an animated sea with sun glitter,
   street lights, billboards and overhead gantry signs.
-- **Four tracks**, each with its own layout character and time of day:
+- **Living city blocks.** Buildings come in five facade styles (glass towers, offices,
+  residential, art deco and red brick). They have lit shopfronts with glowing sign bands at
+  street level, pale cornices, setback crowns and rooftop kits (parapets, AC units, water tanks,
+  stair housings). Antennas carry blinking red lights. Glass reflects the sky.
+- **Seamless streaming.** The world streams in 40 m chunks that are recycled in place. New
+  scenery fades in with a dithered dissolve instead of popping, and the rebuild budget adapts
+  when the car outruns the streamer.
+- **Seven tracks**, each with its own layout character and time of day:
   - **Sunset Coast**: palm-lined seafront, downtown towers and the bay bridge.
   - **Neon Downtown**: tight, twisting, rain-soaked canyons of glass and neon at midnight.
   - **Harbor Bridges**: long sweeping spans high over the bay in daylight.
   - **Dawn Ridge**: rolling hills and fast esses at first light.
+  - **Alpine Pass**: pine forest, hillside switchbacks and tunnels in bright daylight.
+  - **Midnight Expressway**: a fast night run through downtown, long tunnels and bridges.
+  - **Pine Lake**: golden hour along the water, through woods and lakeside towns.
 - **Four times of day:** sunset, night (lit windows, light pools, headlights), day and dawn.
   By default each track uses its own; Settings can force one.
 - **Rain.** GPU-animated rain streaks, a wet, glossy road that reflects the lights, an overcast
@@ -31,9 +46,11 @@ enabled, see [Deployment](#deploying-to-github-pages)).
   on or off anywhere.
 - **HDR rendering:** bloom on lamps, tail lights, headlights and neon (stronger at night), ACES
   tone mapping, MSAA and a lens vignette. Bloom is off on the Low preset.
-- **14 detailed sports cars**, built from lofted body surfaces with real wheel arches, lights,
-  spoilers, diffusers and spinning, steering wheels. Each car has its own acceleration, top speed,
-  handling, nitro capacity and engine sound.
+- **18 detailed cars**, from hot hatches and a super-SUV to a W16 hypercar. They are built from
+  lofted body surfaces with real wheel arches, lights, spoilers, diffusers and spinning, steering
+  wheels. Each car has its own acceleration, top speed, handling, nitro capacity and engine
+  sound. A **performance index (PI)** and class badge (D, C, B, A, S, S+) sum up every car and
+  rise as you upgrade it.
 - **Arcade handling.** The car yaws into a turn instead of sliding sideways. The rear steps out
   a little at speed and the car straightens up by itself when you let go. Body roll, a camera that
   leans and looks into the turn, tyre smoke and tyre squeal all respond to how hard you corner.
@@ -46,14 +63,18 @@ enabled, see [Deployment](#deploying-to-github-pages)).
 - **Scoring:** points for distance, overtakes and near misses, and a combo chain that builds a
   multiplier of up to x5. After every run you earn garage coins: 1 per 300 points, plus 25 for
   each rival you beat.
-- **Nine modes:**
+- **Career.** 25 events in five tiers (Rookie, Street, Pro, Elite, Legend) that mix every
+  mode and track. Each event has three star goals, such as a finishing place, a score or a
+  time. Stars pay coins and unlock the next tier, 75 in all. Each event shows a suggested PI
+  next to your car's.
+- **Nine more modes:**
   - **Daily Challenge.** A new road every day: the same track, time of day, weather and traffic
     for every player, with a target score. Endless rules (3 lives). The first clear each day pays
     500 coins, plus 100 for each day of your streak (up to +500).
   - **Street Race.** Eight cars on a closed road with no traffic: you against seven AI drivers
     over 5 km, starting from a grid. A progress bar shows the field, and the results screen
     shows the finishing order. Coins are paid by finishing place.
-  - **Championship.** Four rounds, one on every track, with points for every finish
+  - **Championship.** Five rounds on five different tracks, with points for every finish
     (10-8-6-5-4-3-2-1). The top three overall win a coin prize.
   - **Duel.** One on one against a top driver over 3 km, side by side from the start.
   - **Speed Trap.** Eight speed cameras through traffic; each one scores the speed you carry
@@ -64,8 +85,11 @@ enabled, see [Deployment](#deploying-to-github-pages)).
     2 seconds; crashes cost 5 seconds.
   - **Endless.** You have 3 lives and the traffic thickens as you go.
   - **Time Attack.** Checkpoint gates add time and crashes cost 3 seconds.
-- **Trophies.** Fourteen one-time achievements (Four Hundred, Daredevil, Champion, Regular and
-  more), each paying coins, listed on the Trophies screen in the main menu.
+- **Trophies.** Nineteen one-time achievements (Four Hundred, Five Hundred, Daredevil,
+  Champion, Street Legend, Mole and more), each paying coins, listed on the Trophies screen in
+  the main menu.
+- **Daily login reward.** Seven days of growing rewards (coins plus free boosters) for coming
+  back each day in a row.
 - **AI racers** (BLAZE, NOVA, RONIN, VIPER, KITE, MAKO and JUNO) each have a driving style:
   - *Aggressive* drivers block you when you close in from behind and burn nitro early.
   - *Tacticians* live in the slipstream, slingshot past and save nitro for the line.
@@ -75,19 +99,26 @@ enabled, see [Deployment](#deploying-to-github-pages)).
   for the line in the last 700 m and leans on you door to door. The field is tuned to your car's
   stock top speed, so every car can win and upgrades give a real edge. **AI difficulty** (Easy,
   Normal, Hard) changes their pace, mistakes and blocking, and the race coins (-20% / +35%).
-- **Garage and Upgrade Station.** Browse, unlock and select cars. Each car you own has five
-  parts, each with five levels:
+- **Garage and Upgrade Station.** Browse, unlock and select cars. Each car you own has seven
+  parts, each with six levels:
   - Engine: top speed.
   - Turbo: acceleration.
   - Nitro Tank: nitro duration.
   - Booster: nitro speed.
   - Grip: handling.
+  - Aero Kit: top speed and handling.
+  - Lightweight: acceleration and handling.
+- **Paint shop.** Repaint any car you own in 16 colours with five finishes (gloss, metallic,
+  matte, pearl and chrome). You can also choose a rim colour and a neon underglow, and see the
+  change live before you pay.
 - **Boosters.** One-use items bought in the Upgrade Station and equipped on the mode screen
   before a race:
   - Rocket Start: a guaranteed launch with a long boost.
   - Spare Tank: a second full nitro tank.
   - Crash Shield: shrugs off your first big crash.
+  - Overdrive: +6% top speed for one race.
   - Coin Doubler: doubles the race's coins.
+  - XP Doubler: doubles the race's XP.
 - **Driver level and missions.** Every race earns XP, and each level-up pays coins. Three
   missions are always active, such as "make 25 near misses" or "win a Duel". Completing one
   pays coins and XP and deals a new one.
@@ -125,10 +156,13 @@ enabled, see [Deployment](#deploying-to-github-pages)).
 | Vortex GT     |   free |  288 km/h | V6              |
 | Kaze R        |    350 |  302 km/h | turbo 4         |
 | Dune Raider   |    550 |  306 km/h | turbo 4         |
+| Ronin Drift   |    700 |  314 km/h | turbo 4         |
 | Thunder V8    |    800 |  326 km/h | V8              |
 | Hornet RS     |    950 |  318 km/h | turbo 4         |
 | Stallion GT   |  1,100 |  336 km/h | V8              |
+| Brutus TRX    |  1,300 |  330 km/h | supercharged V8 |
 | Aero EV       |  1,500 |  340 km/h | electric        |
+| Falcon 300R   |  2,100 |  356 km/h | V12             |
 | Neon Spectre  |  2,600 |  366 km/h | V10             |
 | Titan GTR     |  3,300 |  378 km/h | V8              |
 | Phantom X     |  4,200 |  394 km/h | V12             |
@@ -136,8 +170,10 @@ enabled, see [Deployment](#deploying-to-github-pages)).
 | Zephyr S      |  6,200 |  410 km/h | V12             |
 | Apex LM       |  7,500 |  420 km/h | V10             |
 | Nebula X      | 10,000 |  445 km/h | electric        |
+| Omega W16     | 14,000 |  470 km/h | quad-turbo W16  |
 
-Top speeds are stock; a fully upgraded engine adds 10%, and nitro adds another 25–35% on top.
+Top speeds are stock. A fully upgraded engine and aero kit add about 23%, the Overdrive booster
+adds 6%, and nitro adds another 25–37% on top.
 
 ---
 
@@ -172,7 +208,7 @@ repository's name even if you rename it. Without `BASE_PATH`, the build uses a r
 ### Project structure
 
 ```
-index.html              all UI screens (menu, mode select, garage, HUD, pause, game over, settings)
+index.html              all UI screens (menu, modes, career, garage, paint shop, HUD, pause, results, settings)
 public/                 icons + web app manifest (copied as-is)
 src/main.ts             boot sequence, loading screen, main loop, lifecycle (pause on hide)
 src/core/               renderer/quality presets, input (keyboard, touch, gamepad), math utils
@@ -183,7 +219,7 @@ src/fx/                 particles (flames, sparks, smoke), glow sprites, speed l
 src/audio/              Web Audio engine synth, sound effects and music sequencer
 src/ui/                 DOM UI controller (HUD, popups, garage, settings)
 src/styles/main.css     neon UI theme
-tests/                  unit tests (track, physics, scoring, traffic fairness, save data)
+tests/                  unit tests (track, physics, scoring, traffic fairness, save data, career)
 dev/                    developer harness pages (world/car viewers); not part of the build
 .github/workflows/      CI: test, build and deploy to GitHub Pages
 ```

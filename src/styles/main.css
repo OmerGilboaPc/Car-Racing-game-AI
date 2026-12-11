@@ -2215,7 +2215,8 @@ input[type='range']::-moz-range-thumb {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
 }
 
 .tune-car {
@@ -2935,5 +2936,444 @@ input[type='range']::-moz-range-thumb {
 
   .trophy-list {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* ---------------------------------------------------------------- class badge / paint shop */
+
+.class-badge {
+  --cls: #8fd0ff;
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--cls);
+  font-family: var(--display);
+  line-height: 1;
+  vertical-align: middle;
+  flex: none;
+}
+
+.class-badge b {
+  background: var(--cls);
+  color: #0a0814;
+  font-weight: 900;
+  font-size: 12px;
+  padding: 3px 7px;
+  min-width: 1.6em;
+  text-align: center;
+}
+
+.class-badge em {
+  font-style: normal;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--cls);
+  padding: 4px 7px;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.garage-index {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tune-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tune-list.paint {
+  gap: 1.2vh;
+}
+
+.paint-sec h5 {
+  margin: 0 0 6px;
+  font: 700 11px var(--display);
+  letter-spacing: 0.18em;
+  color: #e9fbff;
+}
+
+.paint-sec h5 em {
+  font-style: normal;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+  margin-left: 10px;
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.swatch {
+  --sw: #fff;
+  width: clamp(26px, calc(var(--u) * 3.6), 34px);
+  height: clamp(26px, calc(var(--u) * 3.6), 34px);
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  background: radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.55), transparent 42%), var(--sw);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.2s ease;
+  padding: 0;
+}
+
+.swatch:hover {
+  transform: scale(1.1);
+}
+
+.swatch.on {
+  border-color: #fff;
+  box-shadow: 0 0 0 3px rgba(34, 211, 255, 0.55), 0 0 14px var(--sw);
+}
+
+.swatch.off {
+  background: repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.1) 0 4px, transparent 4px 8px);
+}
+
+.finish-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.finish-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 78px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e9fbff;
+  cursor: pointer;
+}
+
+.finish-chip b {
+  font: 700 11px var(--display);
+  letter-spacing: 0.12em;
+}
+
+.finish-chip small {
+  font: 600 11px var(--num);
+  color: #ffd56a;
+}
+
+.finish-chip.on {
+  border-color: var(--cyan);
+  background: rgba(34, 211, 255, 0.16);
+}
+
+.finish-chip.metallic {
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.08), transparent 60%);
+}
+
+.finish-chip.pearl {
+  background-image: linear-gradient(135deg, rgba(255, 120, 230, 0.18), rgba(120, 220, 255, 0.18));
+}
+
+.finish-chip.chrome {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.02) 55%, rgba(255, 255, 255, 0.18));
+}
+
+.paint-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-bottom: calc(var(--sab) + 1vh);
+  border-radius: 12px;
+  background: rgba(10, 8, 22, 0.75);
+  border: 1px solid var(--line);
+}
+
+.paint-bar .btn {
+  min-height: 38px;
+  font-size: 12px;
+  padding: 0.4em 1em;
+}
+
+.paint-cost {
+  flex: 1;
+  text-align: center;
+  font: 700 12px var(--display);
+  letter-spacing: 0.14em;
+  color: var(--dim);
+}
+
+/* ---------------------------------------------------------------- career */
+
+.mode-card.career {
+  border-color: rgba(196, 107, 255, 0.6);
+  box-shadow: 0 0 24px rgba(196, 107, 255, 0.22);
+}
+
+.chip.stars .star-ico {
+  font-style: normal;
+  color: #ffd56a;
+  margin-right: 4px;
+}
+
+#screen-career {
+  display: flex;
+  flex-direction: column;
+  gap: 1.4vh;
+  background: linear-gradient(180deg, rgba(5, 4, 12, 0.7), rgba(5, 4, 12, 0.88));
+}
+
+.career-tiers {
+  align-self: center;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.career-tiers .tab.locked {
+  opacity: 0.55;
+}
+
+.career-events {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 1.2vw;
+  align-items: stretch;
+  justify-content: safe center;
+  overflow-x: auto;
+  padding: 0.5vh 2vw calc(var(--sab) + 2vh);
+  scroll-snap-type: x mandatory;
+  position: relative;
+}
+
+.event-card {
+  flex: none;
+  width: clamp(170px, 19vw, 240px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  text-align: left;
+  color: #e9fbff;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(30, 22, 60, 0.85), rgba(12, 10, 24, 0.85));
+  cursor: pointer;
+  scroll-snap-align: center;
+  transition: transform 0.15s ease, border-color 0.2s ease;
+}
+
+.event-card[data-track='alpine'],
+.event-card[data-track='lakeside'] {
+  background: linear-gradient(180deg, rgba(24, 60, 44, 0.85), rgba(10, 18, 16, 0.85));
+}
+
+.event-card[data-track='downtown'],
+.event-card[data-track='expressway'] {
+  background: linear-gradient(180deg, rgba(50, 20, 70, 0.85), rgba(10, 8, 22, 0.85));
+}
+
+.event-card[data-track='harbor'],
+.event-card[data-track='dawn'] {
+  background: linear-gradient(180deg, rgba(24, 50, 80, 0.85), rgba(10, 14, 26, 0.85));
+}
+
+.event-card:hover:not(:disabled) {
+  transform: translateY(-4px);
+  border-color: var(--cyan);
+}
+
+.event-card.done {
+  border-color: rgba(255, 213, 106, 0.6);
+}
+
+.event-card.locked {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ev-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font: 700 10px var(--display);
+  letter-spacing: 0.14em;
+  color: var(--dim);
+}
+
+.ev-stars {
+  font-size: 16px;
+  letter-spacing: 0.05em;
+  color: #ffd56a;
+}
+
+.event-card h4 {
+  margin: 2px 0 0;
+  font: 900 italic clamp(14px, calc(var(--u) * 2), 19px) var(--display);
+  letter-spacing: 0.04em;
+}
+
+.ev-track {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--cyan);
+}
+
+.ev-goals {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+
+.ev-goals li {
+  font-size: 12px;
+  color: var(--dim);
+  padding-left: 18px;
+  position: relative;
+}
+
+.ev-goals li::before {
+  content: '☆';
+  position: absolute;
+  left: 0;
+  color: rgba(255, 213, 106, 0.6);
+}
+
+.ev-goals li.got {
+  color: #e9fbff;
+}
+
+.ev-goals li.got::before {
+  content: '★';
+  color: #ffd56a;
+}
+
+.ev-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.ev-pi {
+  color: var(--green);
+}
+
+.ev-pi.low {
+  color: #ff9b5c;
+}
+
+.ev-coins {
+  color: #ffd56a;
+  font-weight: 700;
+}
+
+.career-lock {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  transform: translate(-50%, -50%);
+  padding: 10px 18px;
+  border-radius: 12px;
+  background: rgba(10, 8, 22, 0.92);
+  border: 1px solid var(--line);
+  font: 700 13px var(--display);
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- daily login */
+
+#screen-login {
+  z-index: 7;
+}
+
+.panel.login {
+  width: min(94vw, 640px);
+}
+
+.login-days {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+
+.login-days li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.login-days small {
+  font: 700 9px var(--display);
+  letter-spacing: 0.14em;
+  color: var(--dim);
+}
+
+.login-days b {
+  font: 700 15px var(--num);
+  color: #ffd56a;
+}
+
+.login-days span {
+  font-size: 9px;
+  color: var(--dim);
+  text-align: center;
+  line-height: 1.2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.login-days span svg {
+  width: 16px;
+  height: 16px;
+  fill: var(--cyan);
+}
+
+.login-days li.past {
+  opacity: 0.45;
+}
+
+.login-days li.today {
+  border-color: #ffd56a;
+  background: rgba(255, 213, 106, 0.14);
+  box-shadow: 0 0 18px rgba(255, 213, 106, 0.25);
+  transform: scale(1.06);
+}
+
+@media (max-height: 430px) and (orientation: landscape) {
+  .event-card {
+    padding: 9px 11px;
+    gap: 3px;
+  }
+
+  .ev-goals li {
+    font-size: 11px;
+  }
+}
+
+@media (max-height: 560px) {
+  .keys-hint {
+    display: none;
   }
 }

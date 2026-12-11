@@ -88,7 +88,7 @@ describe('garage upgrades', () => {
     expect(save.upgrade('vortex', 'engine')).toBe(true);
     for (let i = 2; i < UPGRADE_MAX; i++) expect(save.upgrade('vortex', 'engine')).toBe(true);
     expect(save.upgrade('vortex', 'engine')).toBe(false); // maxed
-    expect(save.upgradesOf('vortex')).toEqual({ engine: UPGRADE_MAX, turbo: 0, nitro: 0, boost: 0, handling: 0 });
+    expect(save.upgradesOf('vortex')).toEqual({ engine: UPGRADE_MAX, turbo: 0, nitro: 0, boost: 0, handling: 0, aero: 0, weight: 0 });
   });
 
   it('refuses when coins are short', () => {
@@ -100,13 +100,13 @@ describe('garage upgrades', () => {
 
   it('sanitizes stored levels', () => {
     const d = sanitize({ upgrades: { vortex: { engine: 9, nitro: -2, handling: 'x' }, bogus: { engine: 1 } } });
-    expect(d.upgrades.vortex).toEqual({ engine: UPGRADE_MAX, turbo: 0, nitro: 0, boost: 0, handling: 0 });
+    expect(d.upgrades.vortex).toEqual({ engine: UPGRADE_MAX, turbo: 0, nitro: 0, boost: 0, handling: 0, aero: 0, weight: 0 });
     expect(d.upgrades.bogus).toBeUndefined();
   });
 
   it('upgrades make the car faster and grippier', () => {
     const base = carPhysics(carById('vortex'));
-    const up = carPhysics(carById('vortex'), { engine: 5, turbo: 5, nitro: 5, boost: 5, handling: 5 });
+    const up = carPhysics(carById('vortex'), { engine: 5, turbo: 5, nitro: 5, boost: 5, handling: 5, aero: 5, weight: 5 });
     expect(up.vmax).toBeGreaterThan(base.vmax * 1.06);
     expect(up.accel).toBeGreaterThan(base.accel);
     expect(up.nitroSeconds).toBeGreaterThan(base.nitroSeconds);
@@ -119,7 +119,7 @@ describe('boosters', () => {
   it('buys, equips and consumes boosters', () => {
     const save = new Save(null);
     save.data.coins = 1000;
-    save.data.boosters = { launch: 0, tank: 0, shield: 0, coins: 0 };
+    save.data.boosters = { launch: 0, tank: 0, shield: 0, overdrive: 0, coins: 0, xp: 0 };
     expect(save.toggleBooster('shield')).toBe(false); // none owned
     expect(save.buyBooster('shield')).toBe(true);
     expect(save.buyBooster('shield')).toBe(true);

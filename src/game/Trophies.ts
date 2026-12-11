@@ -14,7 +14,11 @@ export interface TrophyContext {
   wins: number;
   unlocked: string[];
   daily: { streak: number };
+  career: Record<string, number>;
+  custom: Record<string, unknown>;
 }
+
+const stars = (d: TrophyContext): number => Object.values(d.career).reduce((a, b) => a + b, 0);
 
 export const TROPHIES: TrophyDef[] = [
   { id: 'first', name: 'First Run', desc: 'Finish your first run', reward: 100, test: () => true },
@@ -31,6 +35,11 @@ export const TROPHIES: TrophyDef[] = [
   { id: 'veteran', name: 'Veteran', desc: 'Finish 50 runs', reward: 500, test: (_r, d) => d.totalRaces >= 50 },
   { id: 'wins10', name: 'Serial Winner', desc: 'Win 10 races', reward: 600, test: (_r, d) => d.wins >= 10 },
   { id: 'collector', name: 'Collector', desc: 'Own 6 cars', reward: 500, test: (_r, d) => d.unlocked.length >= 6 },
+  { id: 'rising', name: 'Rising Star', desc: 'Earn 15 career stars', reward: 400, test: (_r, d) => stars(d) >= 15 },
+  { id: 'legend', name: 'Street Legend', desc: 'Earn all 75 career stars', reward: 2500, test: (_r, d) => stars(d) >= 75 },
+  { id: 'tunnel', name: 'Mole', desc: 'Drive 10 km in one run on Alpine Pass or Midnight Expressway', reward: 300, test: (r) => r.distance >= 10000 && (r.track === 'alpine' || r.track === 'expressway') },
+  { id: 'stylist', name: 'Custom Job', desc: 'Give a car a paint job in the paint shop', reward: 150, test: (_r, d) => Object.keys(d.custom).length > 0 },
+  { id: 'speed500', name: 'Five Hundred', desc: 'Hit 500 km/h', reward: 800, test: (r) => r.maxSpeed >= 500 },
 ];
 
 /** Trophies this run earns that are not yet owned. */

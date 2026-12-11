@@ -16,6 +16,10 @@ export const enum Biome {
   Coast = 0,
   Downtown = 1,
   Bridge = 2,
+  /** pine forest on rolling hills, a rocky shore on the sea side */
+  Forest = 3,
+  /** lit road tunnel under a hill */
+  Tunnel = 4,
 }
 
 /** Reusable description of the road at a given distance. */
@@ -37,7 +41,7 @@ export class Frame {
 
 const CAP = 2048;
 
-export type TrackId = 'coast' | 'downtown' | 'harbor' | 'dawn';
+export type TrackId = 'coast' | 'downtown' | 'harbor' | 'dawn' | 'alpine' | 'expressway' | 'lakeside';
 
 /** A selectable "track": how the endless highway is generated and lit. */
 export interface TrackProfile {
@@ -54,10 +58,10 @@ export interface TrackProfile {
   straights: number;
   /** hill amplitude multiplier */
   hills: number;
-  /** section length multipliers by biome [coast, downtown, bridge] */
-  lengths: [number, number, number];
-  /** biome that follows each biome: [biome, weight] pairs */
-  next: Record<Biome, Array<[Biome, number]>>;
+  /** section length multipliers by biome (index = Biome; missing = 1) */
+  lengths: number[];
+  /** biome that follows each biome: [biome, weight] pairs (missing = back to `first`) */
+  next: Partial<Record<Biome, Array<[Biome, number]>>>;
   first: Biome;
 }
 
@@ -110,6 +114,60 @@ export const TRACKS: TrackProfile[] = [
     lengths: [1.4, 0.7, 0.8],
     next: { [Biome.Coast]: [[Biome.Coast, 1], [Biome.Bridge, 1], [Biome.Downtown, 0.6]], [Biome.Downtown]: [[Biome.Coast, 1]], [Biome.Bridge]: [[Biome.Coast, 1]] },
     first: Biome.Coast,
+  },
+  {
+    id: 'alpine',
+    name: 'ALPINE PASS',
+    tagline: 'Pine forests, steep climbs and long lit tunnels',
+    atmosphere: 'day',
+    curve: 1.45,
+    straights: 0.2,
+    hills: 2.4,
+    lengths: [0.6, 0.5, 0.7, 1.3, 1],
+    next: {
+      [Biome.Forest]: [[Biome.Tunnel, 2], [Biome.Bridge, 1], [Biome.Forest, 0.4]],
+      [Biome.Tunnel]: [[Biome.Forest, 3], [Biome.Coast, 0.4]],
+      [Biome.Bridge]: [[Biome.Forest, 1]],
+      [Biome.Coast]: [[Biome.Forest, 1]],
+      [Biome.Downtown]: [[Biome.Forest, 1]],
+    },
+    first: Biome.Forest,
+  },
+  {
+    id: 'expressway',
+    name: 'MIDNIGHT EXPRESSWAY',
+    tagline: 'Flat-out at night: city tunnels, towers and long spans',
+    atmosphere: 'night',
+    curve: 0.85,
+    straights: 0.45,
+    hills: 0.5,
+    lengths: [0.5, 1.2, 1.1, 1, 1.4],
+    next: {
+      [Biome.Downtown]: [[Biome.Tunnel, 2], [Biome.Bridge, 1]],
+      [Biome.Tunnel]: [[Biome.Downtown, 2], [Biome.Bridge, 1]],
+      [Biome.Bridge]: [[Biome.Downtown, 1], [Biome.Tunnel, 1]],
+      [Biome.Coast]: [[Biome.Downtown, 1]],
+      [Biome.Forest]: [[Biome.Tunnel, 1]],
+    },
+    first: Biome.Downtown,
+  },
+  {
+    id: 'lakeside',
+    name: 'PINE LAKE',
+    tagline: 'Golden hour along the water, through woods and fishing towns',
+    atmosphere: 'sunset',
+    curve: 1.15,
+    straights: 0.3,
+    hills: 1.3,
+    lengths: [0.8, 0.5, 0.8, 1.4, 0.8],
+    next: {
+      [Biome.Forest]: [[Biome.Coast, 1], [Biome.Bridge, 1], [Biome.Tunnel, 0.6]],
+      [Biome.Coast]: [[Biome.Forest, 2]],
+      [Biome.Bridge]: [[Biome.Forest, 1]],
+      [Biome.Tunnel]: [[Biome.Forest, 1]],
+      [Biome.Downtown]: [[Biome.Forest, 1]],
+    },
+    first: Biome.Forest,
   },
 ];
 
@@ -170,7 +228,7 @@ export class Track {
     this.gTargetCurv = 0;
     this.gSectionLeft = 260; // start with a straight run-up
     this.gBiome = profile.first;
-    this.gBiomeLeft = 1100 * profile.lengths[profile.first];
+    this.gBiomeLeft = 1100 * (profile.lengths[profile.first] ?? 1);
     this.gNextBiome = this.pickNext(profile.first);
     this.hillPhase1 = this.rng.range(0, Math.PI * 2);
     this.hillPhase2 = this.rng.range(0, Math.PI * 2);
@@ -190,7 +248,7 @@ export class Track {
 
   private nextCurveSection(): void {
     const rng = this.rng;
-    const bridge = this.gBiome === Biome.Bridge;
+    const bridge = this.gBiome === Biome.Bridge || this.gBiome === Biome.Tunnel;
     if (rng.chance(bridge ? Math.max(0.55, this.profile.straights) : this.profile.straights)) {
       this.gTargetCurv = 0;
       this.gSectionLeft = rng.range(120, 300);
@@ -221,7 +279,7 @@ export class Track {
   }
 
   private pickNext(b: Biome): Biome {
-    const opts = this.profile.next[b];
+    const opts = this.profile.next[b] ?? [[this.profile.first === b ? Biome.Coast : this.profile.first, 1]];
     let total = 0;
     for (const [, w] of opts) total += w;
     let r = this.rng.next() * total;
@@ -233,7 +291,7 @@ export class Track {
   }
 
   private biomeLength(b: Biome): number {
-    return this.baseBiomeLength(b) * this.profile.lengths[b];
+    return this.baseBiomeLength(b) * (this.profile.lengths[b] ?? 1);
   }
 
   private baseBiomeLength(b: Biome): number {
@@ -244,6 +302,10 @@ export class Track {
         return this.rng.range(700, 1050);
       case Biome.Bridge:
         return this.rng.range(480, 720);
+      case Biome.Forest:
+        return this.rng.range(900, 1400);
+      case Biome.Tunnel:
+        return this.rng.range(300, 560);
     }
   }
 
@@ -262,6 +324,10 @@ export class Track {
         return 15 + 1.5 * Math.sin(s / 400 + this.hillPhase2);
       case Biome.Downtown:
         return 6 + hills * 0.6;
+      case Biome.Tunnel:
+        return 6 + hills * 0.35;
+      case Biome.Forest:
+        return 7 + hills * 1.15;
       default:
         return 5.5 + hills;
     }

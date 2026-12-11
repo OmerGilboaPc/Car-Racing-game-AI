@@ -412,6 +412,60 @@ CAR_DESIGNS.nebula = derive(B.aero, { len: 1.12, wid: 1.06, hgt: 0.8, cab: 0.74,
   roughness: 0.26,
 });
 
+CAR_DESIGNS.ronin = derive(B.kaze, { len: 1.02, wid: 1.03, hgt: 0.9, cab: 0.92, cabZ: -0.05 }, {
+  wheel: { ...B.kaze.wheel, rim: 'multi', rimColor: '#e8e8ea', caliper: '#ff2f2f' },
+  paint: '#f4f4f6',
+  accent: '#e3122b',
+  roof: '#111114',
+  stripes: 'side',
+  spoiler: 'gtwing',
+  flares: 0.12,
+  splitter: true,
+  head: 'slim',
+  tail: 'bar',
+});
+CAR_DESIGNS.brutus = derive(B.thunder, { len: 1.02, wid: 1.08, hgt: 1.22, cab: 1.25, cabZ: -0.2 }, {
+  wheel: { ...B.thunder.wheel, r: 0.42, w: 0.34, rim: 'multi', rimColor: '#1d1d20', caliper: '#ffd400' },
+  paint: '#20242b',
+  accent: '#ffd400',
+  roof: '#0d0e10',
+  stripes: 'twin',
+  spoiler: 'lip',
+  scoop: true,
+  flares: 0.16,
+  head: 'bar',
+  tail: 'bar',
+  metalness: 0.35,
+  roughness: 0.45,
+});
+CAR_DESIGNS.falcon = derive(B.stallion, { len: 0.98, wid: 0.99, hgt: 0.88, cab: 0.86, cabZ: 0.05 }, {
+  wheel: { ...B.stallion.wheel, rim: 'spoke5', rimColor: '#e9e9ec', caliper: '#c8102e' },
+  paint: '#c8102e',
+  accent: '#f4f1e6',
+  stripes: 'twin',
+  spoiler: 'ducktail',
+  head: 'round',
+  tail: 'twin',
+  metalness: 0.5,
+  roughness: 0.22,
+});
+CAR_DESIGNS.omega = derive(B.phantom, { len: 1.12, wid: 1.07, hgt: 0.86, cab: 0.82, cabZ: 0.05 }, {
+  wheel: { ...B.phantom.wheel, rim: 'turbine', rimColor: '#16161a', caliper: '#3df5ff' },
+  paint: '#0a1b3d',
+  accent: '#3df5ff',
+  roof: '#04060c',
+  stripes: 'single',
+  spoiler: 'gtwing',
+  sideIntake: true,
+  splitter: true,
+  diffuser: true,
+  flares: 0.08,
+  head: 'bar',
+  tail: 'bar',
+  metalness: 0.7,
+  roughness: 0.18,
+});
+
 // ------------------------------------------------------------------ traffic
 
 export const TRAFFIC_DESIGNS: Record<string, VehicleDesign> = {

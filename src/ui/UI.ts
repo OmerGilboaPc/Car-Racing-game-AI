@@ -3,7 +3,8 @@ import { isTouchDevice } from '../core/Engine';
 import type { Input } from '../core/Input';
 import { formatInt } from '../core/math';
 import { BOOSTER_IDS, BOOSTER_MAX, BOOSTERS, type BoosterId } from '../game/boosters';
-import { CARS, UPGRADE_INFO, UPGRADE_KINDS, UPGRADE_MAX, carById, upgradeCost, upgradedSpec, type CarSpec, type UpgradeKind } from '../game/cars';
+import { CARS, UPGRADE_INFO, UPGRADE_KINDS, UPGRADE_MAX, carById, carClass, performanceIndex, upgradeCost, upgradedSpec, type CarSpec, type UpgradeKind } from '../game/cars';
+import { FINISHES, NEON_COLORS, PAINT_COLORS, RIM_COLORS, customCost, type CarCustom, type Swatch } from '../game/paint';
 import { BOOSTER_ICONS, PART_ICONS, svgIcon } from './icons';
 import type { Game, GameHooks, GameState, Hud, PopupKind } from '../game/Game';
 import type { RunResult } from '../game/Run';
@@ -13,6 +14,8 @@ import { TRACKS, trackById } from '../world/Track';
 import { TROPHIES } from '../game/Trophies';
 import { dailySpec, dayKey } from '../game/Daily';
 import { DAILY_REWARD } from '../game/Run';
+import { CAREER, MAX_STARS, goalText, tierOpen, totalStars, type CareerEvent } from '../game/Career';
+import { LOGIN_REWARDS } from '../game/LoginReward';
 
 const MODE_NAMES: Record<GameMode, string> = {
   endless: 'ENDLESS',
@@ -28,8 +31,8 @@ const MODE_NAMES: Record<GameMode, string> = {
 const isRace = (m: GameMode): m is 'race' | 'knockout' | 'duel' | 'cup' => m === 'race' || m === 'knockout' || m === 'duel' || m === 'cup';
 import type { AtmosphereId } from '../world/Atmosphere';
 
-type BaseScreen = 'loading' | 'menu' | 'mode' | 'garage' | 'tune' | 'hud';
-type Overlay = 'pause' | 'over' | 'settings' | 'confirm' | 'trophies';
+type BaseScreen = 'loading' | 'menu' | 'mode' | 'garage' | 'tune' | 'career' | 'hud';
+type Overlay = 'pause' | 'over' | 'settings' | 'confirm' | 'trophies' | 'login';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -93,7 +96,8 @@ export class UI implements GameHooks {
 
   private setBase(s: BaseScreen): void {
     this.base = s;
-    for (const id of ['loading', 'menu', 'mode', 'garage', 'tune', 'hud'] as BaseScreen[]) {
+    if (s === 'menu' && this.save.loginPending()) window.setTimeout(() => this.openLogin(), 450);
+    for (const id of ['loading', 'menu', 'mode', 'garage', 'tune', 'career', 'hud'] as BaseScreen[]) {
       $(`screen-${id}`).classList.toggle('active', id === s);
     }
   }
@@ -165,7 +169,7 @@ export class UI implements GameHooks {
         this.close('pause');
         this.close('over');
         this.refreshMenu();
-        if (this.base !== 'mode') this.setBase('menu');
+        if (this.base !== 'mode' && this.base !== 'career') this.setBase('menu');
         break;
       case 'garage':
         this.setBase('garage');
@@ -240,17 +244,24 @@ export class UI implements GameHooks {
       finished: r.place === 1 ? (r.mode === 'knockout' ? 'LAST ONE STANDING' : r.mode === 'duel' ? 'DUEL WON!' : 'WINNER!') : r.mode === 'duel' ? 'DUEL LOST' : `FINISHED P${r.place}`,
     };
     const daily = r.daily;
-    $('over-title').textContent = daily
+    const career = r.career ? CAREER.flatMap((t) => t.events).find((e) => e.id === r.career!.event) : undefined;
+    $('over-title').textContent = career && r.career
+      ? r.career.stars > 0
+        ? `${'★'.repeat(r.career.stars)}${'☆'.repeat(3 - r.career.stars)}`
+        : 'NO STARS'
+      : daily
       ? daily.cleared
         ? 'CHALLENGE CLEARED'
         : 'CHALLENGE FAILED'
       : cup && cup.done ? (cup.pos === 1 ? 'CHAMPION!' : `CUP: P${cup.pos}`) : cup ? `ROUND ${cup.round}: P${r.place}` : r.mode === 'speedtrap' && r.reason === 'finished' ? 'TRAPS CLEARED' : titles[r.reason];
-    $('over-title').classList.toggle('win', daily ? daily.cleared : cup ? cup.done && cup.pos === 1 : r.reason === 'finished' && r.place === 1);
+    $('over-title').classList.toggle('win', r.career ? r.career.stars > 0 : daily ? daily.cleared : cup ? cup.done && cup.pos === 1 : r.reason === 'finished' && r.place === 1);
     $('over-score').textContent = formatInt(r.score);
     $('over-best').classList.toggle('hidden', !best);
     const race = isRace(r.mode);
     const bestPlace = isRace(r.mode) ? this.save.data.bestPlace[r.mode] : 0;
-    $('over-sub').textContent = cup
+    $('over-sub').textContent = career
+      ? `CAREER · ${career.name.toUpperCase()} · ${race && r.place > 0 ? `P${r.place} OF ${r.field}` : `${formatInt(r.score)} PTS`}`
+      : cup
       ? `CHAMPIONSHIP · ROUND ${cup.round} OF ${cup.rounds} · ${cup.done ? 'FINAL' : `P${cup.pos} OVERALL`}`
       : race
         ? `${MODE_NAMES[r.mode]} · ${r.place > 0 ? `P${r.place} OF ${r.field}` : ''} · BEST ${bestPlace ? `P${bestPlace}` : '–'}`
@@ -275,6 +286,7 @@ export class UI implements GameHooks {
     if (r.placeCoins > 0) parts.push(`${formatInt(r.placeCoins)} for P${r.place}`);
     if (cup && cup.prize > 0) parts.push(`${formatInt(cup.prize)} cup prize`);
     if (daily && daily.reward > 0) parts.push(`${formatInt(daily.reward)} daily`);
+    if (r.career && r.career.reward > 0) parts.push(`${formatInt(r.career.reward)} career`);
     $('over-coins-detail').textContent = `(${parts.join(' + ')})${r.coinMult > 1 ? ` ×${r.coinMult} doubler` : ''}`;
     const order = $('over-order');
     order.innerHTML = '';
@@ -333,6 +345,19 @@ export class UI implements GameHooks {
       }
       ms.appendChild(li);
     }
+    if (career && r.career) {
+      const li = document.createElement('li');
+      const c = r.career;
+      li.className = c.stars ? 'trophy' : 'fail';
+      const next = c.best < 3 ? goalText(career, c.best) : 'all stars earned';
+      li.textContent = c.newStars > 0 ? `+${c.newStars} STAR${c.newStars > 1 ? 'S' : ''} · NEXT: ${next}` : c.best >= 3 ? 'ALL THREE STARS EARNED' : `NEXT STAR: ${next}`;
+      if (c.reward > 0) {
+        const b = document.createElement('b');
+        b.textContent = `+${formatInt(c.reward)}`;
+        li.appendChild(b);
+      }
+      ms.appendChild(li);
+    }
     let trophyCoins = 0;
     for (const t of r.trophies ?? []) {
       trophyCoins += t.reward;
@@ -344,10 +369,10 @@ export class UI implements GameHooks {
       li.appendChild(b);
       ms.appendChild(li);
     }
-    const extra = report.bonusCoins + trophyCoins + (daily?.reward ?? 0);
+    const extra = report.bonusCoins + trophyCoins + (daily?.reward ?? 0) + (r.career?.reward ?? 0);
     if (extra > 0) $('over-coins').textContent = formatInt(earned + extra);
     if (report.completed.length || r.trophies?.length || report.levelAfter > report.levelBefore) window.setTimeout(() => this.sfx('unlock'), 900);
-    $('btn-again').textContent = cup ? (cup.done ? 'NEW CUP' : `ROUND ${cup.round + 1} ›`) : 'RACE AGAIN';
+    $('btn-again').textContent = cup ? (cup.done ? 'NEW CUP' : `ROUND ${cup.round + 1} ›`) : career ? 'RETRY EVENT' : 'RACE AGAIN';
     this.open('over');
     if (best) window.setTimeout(() => this.sfx('unlock'), 500);
     this.refreshMenu();
@@ -539,12 +564,124 @@ export class UI implements GameHooks {
     $('mode-best-thrill').textContent = formatInt(d.best.nearmiss);
     this.renderDaily();
     $('trophy-count').textContent = `${d.trophies.length}/${TROPHIES.length}`;
+    $('mode-career-stars').textContent = `${totalStars(d.career)} / ${MAX_STARS}`;
     $('mode-best-duel').textContent = d.bestPlace.duel === 1 ? 'WON' : d.bestPlace.duel ? 'LOST' : '–';
     $('menu-wins').textContent = formatInt(d.wins);
     this.renderTrack();
     this.renderLoadout();
     this.renderProgress();
     $('menu-car-name').textContent = carById(d.selected).name;
+  }
+
+  // ------------------------------------------------------------------ career
+
+  private careerTier = 0;
+
+  private openCareer(): void {
+    const d = this.save.data;
+    // open on the newest tier the player has unlocked
+    let t = 0;
+    CAREER.forEach((tier, i) => {
+      if (tierOpen(tier, d.career)) t = i;
+    });
+    this.careerTier = t;
+    this.setBase('career');
+    this.renderCareer();
+  }
+
+  private renderCareer(): void {
+    const d = this.save.data;
+    $('career-stars').textContent = `${totalStars(d.career)} / ${MAX_STARS}`;
+    const tabs = $('career-tiers');
+    tabs.innerHTML = '';
+    CAREER.forEach((tier, i) => {
+      const b = document.createElement('button');
+      const open = tierOpen(tier, d.career);
+      b.className = `tab${i === this.careerTier ? ' on' : ''}${open ? '' : ' locked'}`;
+      const got = tier.events.reduce((a, e) => a + (d.career[e.id] ?? 0), 0);
+      b.textContent = open ? `${tier.name} ${got}/15★` : `${tier.name} 🔒${tier.need}★`;
+      b.addEventListener('click', () => {
+        this.sfx('ui');
+        this.careerTier = i;
+        this.renderCareer();
+      });
+      tabs.appendChild(b);
+    });
+    const tier = CAREER[this.careerTier];
+    const open = tierOpen(tier, d.career);
+    const box = $('career-events');
+    box.innerHTML = '';
+    const myPi = performanceIndex(upgradedSpec(carById(d.selected), this.save.upgradesOf(d.selected)));
+    for (const e of tier.events) {
+      const card = document.createElement('button');
+      const stars = d.career[e.id] ?? 0;
+      card.className = `event-card${open ? '' : ' locked'}${stars === 3 ? ' done' : ''}`;
+      card.disabled = !open;
+      const track = trackById(e.track);
+      card.dataset.track = e.track;
+      card.innerHTML = `<div class="ev-head"><span class="ev-mode"></span><span class="ev-stars"></span></div><h4></h4><div class="ev-track"></div><ul class="ev-goals"></ul><div class="ev-foot"><span class="ev-pi"></span><span class="ev-coins"></span></div>`;
+      card.querySelector('.ev-mode')!.textContent = MODE_NAMES[e.mode];
+      card.querySelector('.ev-stars')!.textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+      card.querySelector('h4')!.textContent = e.name;
+      card.querySelector('.ev-track')!.textContent = track.name;
+      const ul = card.querySelector('.ev-goals')!;
+      for (let i = 0; i < 3; i++) {
+        const li = document.createElement('li');
+        li.className = i < stars ? 'got' : '';
+        li.textContent = goalText(e, i);
+        ul.appendChild(li);
+      }
+      const pi = card.querySelector<HTMLElement>('.ev-pi')!;
+      pi.textContent = `SUGGESTED PI ${e.pi} · YOURS ${myPi}`;
+      pi.classList.toggle('low', myPi < e.pi);
+      card.querySelector('.ev-coins')!.textContent = stars < 3 ? `+${formatInt(tier.coins)} / ★` : 'COMPLETE';
+      card.addEventListener('click', () => this.startEvent(e));
+      box.appendChild(card);
+    }
+    if (!open) {
+      const lock = document.createElement('div');
+      lock.className = 'career-lock';
+      lock.textContent = `Earn ${tier.need - totalStars(d.career)} more stars to open ${tier.name}`;
+      box.appendChild(lock);
+    }
+  }
+
+  private startEvent(e: CareerEvent): void {
+    this.sfx('confirm');
+    this.transition(() => {
+      this.close('over');
+      this.game.startEvent(e);
+    });
+  }
+
+  // ------------------------------------------------------------------ daily login
+
+  private openLogin(): void {
+    if (!this.save.loginPending() || this.base !== 'menu' || this.overlays.size) return;
+    const today = this.save.loginDay();
+    const list = $('login-days');
+    list.innerHTML = '';
+    LOGIN_REWARDS.forEach((rw, i) => {
+      const li = document.createElement('li');
+      li.className = i < today ? 'past' : i === today ? 'today' : '';
+      li.innerHTML = `<small>DAY ${i + 1}</small><b></b><span></span>`;
+      li.querySelector('b')!.textContent = formatInt(rw.coins);
+      li.querySelector('span')!.textContent = rw.booster ? `+ ${BOOSTERS[rw.booster].name}` : 'coins';
+      if (rw.booster) li.querySelector('span')!.prepend(svgIcon(BOOSTER_ICONS[rw.booster]));
+      list.appendChild(li);
+    });
+    $('login-sub').textContent = today > 0 ? `Day ${today + 1} in a row! Keep the streak going for bigger rewards.` : 'Come back every day: the rewards grow for seven days in a row.';
+    this.open('login');
+    this.sfx('ui');
+  }
+
+  private claimLogin(): void {
+    const got = this.save.claimLogin();
+    this.close('login');
+    if (!got) return;
+    this.sfx('unlock');
+    this.toast(`Day ${got.day + 1} reward: +${formatInt(got.reward.coins)} coins${got.reward.booster ? ` and a ${BOOSTERS[got.reward.booster].name}` : ''}`);
+    this.refreshMenu();
   }
 
   /** Today's challenge on its mode card. */
@@ -624,10 +761,11 @@ export class UI implements GameHooks {
       $(`stat-${id}-up`).style.width = pct(boosted);
       $(`stat-${id}-val`).textContent = label;
     };
-    bar('speed', (car.topSpeed - 250) / 230, (up.topSpeed - 250) / 230, String(up.topSpeed));
-    bar('accel', car.accel, up.accel, (up.accel * 10).toFixed(1));
-    bar('handling', car.handling, up.handling, (up.handling * 10).toFixed(1));
-    bar('nitro', car.nitro / 1.25, up.nitro / 1.25, `${(3 + 4 * up.nitro).toFixed(1)}s`);
+    bar('speed', (car.topSpeed - 250) / 330, (up.topSpeed - 250) / 330, String(up.topSpeed));
+    bar('accel', car.accel / 1.5, up.accel / 1.5, (up.accel * 10).toFixed(1));
+    bar('handling', car.handling / 1.25, up.handling / 1.25, (up.handling * 10).toFixed(1));
+    bar('nitro', car.nitro / 1.55, up.nitro / 1.55, `${(3 + 4 * up.nitro).toFixed(1)}s`);
+    this.classBadge('garage-class', up);
     $<HTMLButtonElement>('btn-tune').disabled = !owned;
     const dots = $('garage-dots');
     dots.innerHTML = '';
@@ -689,23 +827,39 @@ export class UI implements GameHooks {
     this.renderGarage();
   }
 
+  /** Performance class badge (D..S+) with the car's PI. */
+  private classBadge(id: string, spec: CarSpec): void {
+    const pi = performanceIndex(spec);
+    const k = carClass(pi);
+    const el = $(id);
+    el.style.setProperty('--cls', k.color);
+    el.querySelector('b')!.textContent = k.id;
+    el.querySelector('em')!.textContent = `PI ${pi}`;
+  }
+
   // ------------------------------------------------------------------ upgrade station
 
-  private tuneTab: 'parts' | 'boosters' = 'parts';
+  private tuneTab: 'parts' | 'boosters' | 'paint' = 'parts';
+  /** paint job being previewed (not bought yet) */
+  private paintDraft: CarCustom = {};
 
   private openTune(): void {
     const car = CARS[this.garageIndex];
     if (!this.save.isUnlocked(car.id)) return;
+    this.paintDraft = this.save.customOf(car.id);
     this.setBase('tune');
     this.renderTune();
   }
 
   private closeTune(): void {
+    this.revertPaint();
     this.setBase('garage');
     this.renderGarage();
   }
 
-  private setTuneTab(tab: 'parts' | 'boosters'): void {
+  private setTuneTab(tab: 'parts' | 'boosters' | 'paint'): void {
+    if (this.tuneTab === 'paint' && tab !== 'paint') this.revertPaint();
+    if (tab === 'paint' && this.tuneTab !== 'paint') this.paintDraft = this.save.customOf(CARS[this.garageIndex].id);
     this.tuneTab = tab;
     this.renderTune();
   }
@@ -750,10 +904,10 @@ export class UI implements GameHooks {
     const up = upgradedSpec(car, lv);
     const pct = (v: number): string => `${Math.round(Math.max(0.06, Math.min(1, v)) * 100)}%`;
     const rows: Array<[string, number, number, string]> = [
-      ['TOP SPEED', (car.topSpeed - 250) / 230, (up.topSpeed - 250) / 230, `${up.topSpeed}`],
-      ['ACCEL', car.accel / 1.3, up.accel / 1.3, (up.accel * 10).toFixed(1)],
-      ['HANDLING', car.handling / 1.12, up.handling / 1.12, (up.handling * 10).toFixed(1)],
-      ['NITRO', car.nitro / 1.4, up.nitro / 1.4, `${(3 + 4 * up.nitro).toFixed(1)}s`],
+      ['TOP SPEED', (car.topSpeed - 250) / 330, (up.topSpeed - 250) / 330, `${up.topSpeed}`],
+      ['ACCEL', car.accel / 1.5, up.accel / 1.5, (up.accel * 10).toFixed(1)],
+      ['HANDLING', car.handling / 1.25, up.handling / 1.25, (up.handling * 10).toFixed(1)],
+      ['NITRO', car.nitro / 1.55, up.nitro / 1.55, `${(3 + 4 * up.nitro).toFixed(1)}s`],
     ];
     const box = $('tune-stats');
     box.innerHTML = '';
@@ -775,7 +929,11 @@ export class UI implements GameHooks {
     $('tune-parts').classList.toggle('hidden', this.tuneTab !== 'parts');
     $('tune-boosters').classList.toggle('hidden', this.tuneTab !== 'boosters');
     $('tune-stats').classList.toggle('hidden', this.tuneTab !== 'parts');
+    $('tune-paint').classList.toggle('hidden', this.tuneTab !== 'paint');
+    $('paint-bar').classList.toggle('hidden', this.tuneTab !== 'paint');
     this.renderTuneStats(car);
+    this.classBadge('tune-class', upgradedSpec(car, this.save.upgradesOf(car.id)));
+    if (this.tuneTab === 'paint') this.renderPaint();
 
     const parts = $('tune-parts');
     parts.innerHTML = '';
@@ -819,6 +977,113 @@ export class UI implements GameHooks {
       boosts.appendChild(row);
     }
     this.refreshMenu();
+  }
+
+  // ------------------------------------------------------------------ paint shop
+
+  private renderPaint(): void {
+    const car = CARS[this.garageIndex];
+    const box = $('tune-paint');
+    box.innerHTML = '';
+    const draft = this.paintDraft;
+    const section = (title: string, note: string): HTMLDivElement => {
+      const sec = document.createElement('div');
+      sec.className = 'paint-sec';
+      const h = document.createElement('h5');
+      h.textContent = title;
+      const em = document.createElement('em');
+      em.textContent = note;
+      h.appendChild(em);
+      sec.appendChild(h);
+      box.appendChild(sec);
+      return sec;
+    };
+    const swatches = (sec: HTMLElement, list: Swatch[], cur: string | undefined, set: (hex: string | undefined) => void, allowOff = false): void => {
+      const row = document.createElement('div');
+      row.className = 'swatches';
+      if (allowOff) {
+        const off = document.createElement('button');
+        off.className = `swatch off${cur ? '' : ' on'}`;
+        off.title = 'Off';
+        off.addEventListener('click', () => set(undefined));
+        row.appendChild(off);
+      }
+      for (const sw of list) {
+        const b = document.createElement('button');
+        b.className = `swatch${cur === sw.hex ? ' on' : ''}`;
+        b.style.setProperty('--sw', sw.hex);
+        b.title = sw.name;
+        b.setAttribute('aria-label', sw.name);
+        b.addEventListener('click', () => set(sw.hex));
+        row.appendChild(b);
+      }
+      sec.appendChild(row);
+    };
+    const update = (next: CarCustom): void => {
+      this.paintDraft = next;
+      this.sfx('ui');
+      this.game.paintCar(car.id, next);
+      this.renderPaint();
+    };
+    swatches(section('BODY COLOUR', '150 each'), PAINT_COLORS, draft.paint, (hex) => update({ ...draft, paint: hex }));
+    const fin = section('FINISH', 'gloss is free');
+    const chips = document.createElement('div');
+    chips.className = 'finish-chips';
+    for (const f of FINISHES) {
+      const b = document.createElement('button');
+      const on = (draft.finish ?? 'gloss') === f.id;
+      b.className = `finish-chip ${f.id}${on ? ' on' : ''}`;
+      b.innerHTML = `<b></b><small></small>`;
+      b.querySelector('b')!.textContent = f.name;
+      b.querySelector('small')!.textContent = f.price ? formatInt(f.price) : 'FREE';
+      b.addEventListener('click', () => update({ ...draft, finish: f.id }));
+      chips.appendChild(b);
+    }
+    fin.appendChild(chips);
+    swatches(section('RIMS', '100 each'), RIM_COLORS, draft.rim, (hex) => update({ ...draft, rim: hex }));
+    swatches(section('UNDERGLOW NEON', '250 · best at night'), NEON_COLORS, draft.neon, (hex) => update({ ...draft, neon: hex }), true);
+    const cost = customCost(this.save.customOf(car.id), draft);
+    const changed = JSON.stringify(this.save.customOf(car.id)) !== JSON.stringify(this.cleanCustom(draft));
+    $('paint-cost').textContent = changed ? (cost ? `PAINT JOB: ${formatInt(cost)}` : 'FREE CHANGE') : 'NO CHANGES';
+    const apply = $<HTMLButtonElement>('btn-paint-apply');
+    apply.disabled = !changed || this.save.data.coins < cost;
+    apply.querySelector('span')!.textContent = changed && cost ? formatInt(cost) : 'APPLY';
+  }
+
+  private cleanCustom(c: CarCustom): CarCustom {
+    const out: CarCustom = {};
+    if (c.paint) out.paint = c.paint;
+    if (c.finish) out.finish = c.finish;
+    if (c.rim) out.rim = c.rim;
+    if (c.neon) out.neon = c.neon;
+    return out;
+  }
+
+  private applyPaint(): void {
+    const car = CARS[this.garageIndex];
+    if (!this.save.applyCustom(car.id, this.cleanCustom(this.paintDraft))) {
+      this.sfx('error');
+      this.toast('Not enough coins for this paint job');
+      return;
+    }
+    this.sfx('unlock');
+    this.toast(`${car.name}: new paint job applied`);
+    this.paintDraft = this.save.customOf(car.id);
+    this.game.paintCar(car.id, this.paintDraft);
+    this.renderTune();
+  }
+
+  private factoryPaint(): void {
+    this.paintDraft = {};
+    this.game.paintCar(CARS[this.garageIndex].id, {});
+    this.sfx('back');
+    this.renderPaint();
+  }
+
+  /** Drop an unbought preview and show the car's real paint again. */
+  private revertPaint(): void {
+    const id = CARS[this.garageIndex].id;
+    this.game.paintCar(id, this.save.customOf(id));
   }
 
   private buyUpgrade(kind: UpgradeKind): void {
@@ -885,13 +1150,14 @@ export class UI implements GameHooks {
   // ------------------------------------------------------------------ actions
 
   private startRace(mode: GameMode): void {
-    this.save.data.mode = mode;
+    if (!(this.overlays.has('over') && this.game.event)) this.save.data.mode = mode;
     this.save.persist();
     this.sfx('confirm');
     const fromOver = this.overlays.has('over');
     this.transition(() => {
       this.close('over');
-      if (mode === 'cup') {
+      if (fromOver && this.game.event) this.game.startEvent(this.game.event);
+      else if (mode === 'cup') {
         if (fromOver) this.game.nextCupRound();
         else this.game.startCup();
       } else this.game.startRace(mode);
@@ -917,6 +1183,15 @@ export class UI implements GameHooks {
       this.close('trophies');
       return;
     }
+    if (this.overlays.has('login')) {
+      this.claimLogin();
+      return;
+    }
+    if (this.base === 'career' && !this.game.isRacing) {
+      this.sfx('back');
+      this.setBase('mode');
+      return;
+    }
     if (this.game.state === 'paused') {
       this.close('pause');
       this.game.resume();
@@ -932,6 +1207,10 @@ export class UI implements GameHooks {
   }
 
   handleConfirm(): void {
+    if (this.overlays.has('login')) {
+      this.claimLogin();
+      return;
+    }
     if (this.base === 'menu' && !this.overlays.size) {
       this.sfx('confirm');
       this.setBase('mode');
@@ -982,9 +1261,12 @@ export class UI implements GameHooks {
     });
     click('btn-trophies-back', () => this.close('trophies'), 'back');
     click('btn-mode-back', () => this.setBase('menu'), 'back');
+    click('btn-career', () => this.openCareer(), 'confirm');
+    click('btn-career-back', () => this.setBase('mode'), 'back');
+    click('btn-login-claim', () => this.claimLogin(), null);
     click('btn-track-prev', () => this.trackNav(-1), 'ui');
     click('btn-track-next', () => this.trackNav(1), 'ui');
-    for (const card of Array.from(document.querySelectorAll<HTMLElement>('.mode-card'))) {
+    for (const card of Array.from(document.querySelectorAll<HTMLElement>('.mode-card[data-mode]'))) {
       card.addEventListener('click', () => this.startRace(card.dataset.mode as GameMode));
     }
     click(
@@ -1003,9 +1285,11 @@ export class UI implements GameHooks {
     for (const t of Array.from(document.querySelectorAll<HTMLElement>('#screen-tune .tab'))) {
       t.addEventListener('click', () => {
         this.sfx('ui');
-        this.setTuneTab(t.dataset.tab as 'parts' | 'boosters');
+        this.setTuneTab(t.dataset.tab as 'parts' | 'boosters' | 'paint');
       });
     }
+    click('btn-paint-apply', () => this.applyPaint(), null);
+    click('btn-paint-reset', () => this.factoryPaint(), null);
     click('btn-pause', () => this.game.pause());
     click('btn-resume', () => {
       this.close('pause');

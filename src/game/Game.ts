@@ -11,7 +11,7 @@ import { CAR_DESIGNS } from '../vehicles/designs';
 import type { AtmosphereId } from '../world/Atmosphere';
 import { Environment } from '../world/Environment';
 import { detailTexture, noiseTexture, roadTexture } from '../world/textures';
-import { Frame, Track, laneX, trackById, type TrackId } from '../world/Track';
+import { Biome, Frame, Track, laneX, trackById, type TrackId } from '../world/Track';
 import { World } from '../world/World';
 import { CameraRig, type CameraTarget } from './CameraRig';
 import type { BoosterId } from './boosters';
@@ -20,10 +20,13 @@ import { PickupKind, Pickups } from './Pickups';
 import { PlayerSim } from './Player';
 import { PlayerCar } from './PlayerCar';
 import { AI_LEVELS, Racers, type Racer, type RacerContext } from './Racers';
+import { applyCustom } from '../vehicles/customize';
+import type { CarCustom } from './paint';
 import { Cup } from './Cup';
 import type { MissionReport } from './Missions';
 import { KNOCKOUT_GATE, RACE_SETUP, Run, THRILL_CRASH, TRAP_COUNT, isRaceMode, type RunResult } from './Run';
 import { dailySpec, type DailySpec } from './Daily';
+import type { CareerEvent } from './Career';
 import type { GameMode, Save } from './Save';
 import { Traffic, type TrafficParams } from './Traffic';
 
@@ -260,13 +263,23 @@ export class Game {
     if (!m) {
       m = buildCar(CAR_DESIGNS[id] ?? CAR_DESIGNS.vortex, { detail: 'high', physical: QUALITY[this.quality].physicalPaint });
       this.models.set(id, m);
+      applyCustom(m, this.save.data.custom[id]);
     }
     return m;
+  }
+
+  /** Show a paint job on a car (garage preview, or after buying one). */
+  paintCar(id: string, custom: CarCustom | null): void {
+    const m = this.modelFor(id);
+    applyCustom(m, custom);
+    if (this.car.model === m) this.car.setNeon(custom?.neon);
+    this.dirtyRender = true;
   }
 
   private useModel(id: string): void {
     const m = this.modelFor(id);
     if (this.car.model !== m) this.car.setModel(m);
+    this.car.setNeon(this.save.data.custom[id]?.neon);
     this.sim.halfW = m.halfW;
     this.sim.halfL = m.halfL;
   }
@@ -313,6 +326,7 @@ export class Game {
     this.env.setPreset(id, QUALITY[this.quality].drawDistance, rain);
     this.world.setWet(rain);
     this.car.wet = rain;
+    this.rainOn = rain;
     this.rain.enabled = rain;
     this.audio.setRain(rain ? 1 : 0);
     const p = this.env.preset;
@@ -401,6 +415,7 @@ export class Game {
     const id = this.save.data.track;
     const wasDaily = !!this.daily;
     this.daily = null;
+    this.event = null;
     if (this.track.profile.id === id && !wasDaily) return;
     this.track.profile = trackById(id);
     this.applyAtmosphere();
@@ -451,6 +466,9 @@ export class Game {
   }
 
   /** Start a new championship: round 1 on the first track. */
+  private tunnelShade = 0;
+  private rainOn = false;
+
   /** Today's challenge while a daily run is on (null otherwise). */
   daily: DailySpec | null = null;
 
@@ -465,8 +483,25 @@ export class Game {
     this.startRace('cup');
   }
 
-  startRace(mode: GameMode): void {
-    if (mode === 'cup') {
+  /** Career event in progress (null otherwise). */
+  event: CareerEvent | null = null;
+
+  startEvent(e: CareerEvent): void {
+    this.startRace(e.mode, e);
+  }
+
+  startRace(mode: GameMode, event: CareerEvent | null = null): void {
+    if (event) {
+      this.cup = null;
+      this.daily = null;
+      this.event = event;
+      if (this.track.profile.id !== event.track) {
+        this.track.profile = trackById(event.track);
+        this.fresh = false;
+      }
+      this.applyAtmosphere();
+    } else if (mode === 'cup') {
+      this.event = null;
       this.cup ??= new Cup();
       if (this.track.profile.id !== this.cup.track) {
         this.track.profile = trackById(this.cup.track);
@@ -476,6 +511,7 @@ export class Game {
       this.daily = null;
     } else if (mode === 'daily') {
       this.cup = null;
+      this.event = null;
       this.daily = dailySpec();
       this.track.profile = trackById(this.daily.track);
       this.applyAtmosphere();
@@ -499,6 +535,8 @@ export class Game {
     if (this.boosters.has('tank')) this.sim.spareTank = 1;
     if (this.boosters.has('shield')) this.run.shield = 1;
     if (this.boosters.has('coins')) this.run.coinMult = 2;
+    if (this.boosters.has('xp')) this.run.xpMult = 2;
+    if (this.boosters.has('overdrive')) this.sim.phys = { ...this.sim.phys, vmax: this.sim.phys.vmax * 1.06 };
     this.traffic.reset(this.seed);
     const race = isRaceMode(mode);
     this.racers.stop();
@@ -549,7 +587,7 @@ export class Game {
 
   restart(): void {
     this.prepareStart();
-    this.startRace(this.mode);
+    this.startRace(this.mode, this.event);
   }
 
   pause(): void {
@@ -1119,6 +1157,7 @@ export class Game {
   private endRun(): void {
     const run = this.run!;
     const result = run.result(this.finishReason);
+    result.track = this.track.profile.id;
     if (this.racers.active) {
       this.racers.standings(this.sim.s, this.playerFinishT, this.standingsTmp);
       result.order = this.standingsTmp.map((r) => ({ name: r.name, color: r.color, me: r.me, out: r.out }));
@@ -1137,6 +1176,7 @@ export class Game {
       result.daily = this.save.recordDaily(result.score, run.target, this.daily.day);
       result.coins += result.daily.reward;
     }
+    if (this.event) result.career = { event: this.event.id, ...this.save.recordEvent(this.event, result) };
     const report = this.save.applyProgress(result, result.cup?.done ? 150 : 0);
     result.trophies = this.save.checkTrophies(result);
     this.audio.setEngineRunning(false);
@@ -1180,6 +1220,11 @@ export class Game {
     this.speedLines.update(dt, sim.v + 20);
     this.rain.update(dt, sim.v, this.env.preset.id === 'night');
 
+    // tunnels: light fades as the camera goes in (sampled just ahead of the car)
+    const inTunnel = this.track.biomeAt(this.sim.s + 4) === Biome.Tunnel && this.track.biomeAt(this.sim.s - 6) === Biome.Tunnel ? 1 : 0;
+    this.tunnelShade = damp(this.tunnelShade, inTunnel, 3, dt);
+    this.env.setShade(this.tunnelShade);
+    this.rain.enabled = this.rainOn && this.tunnelShade < 0.5;
     this.env.update(this.time, this.engine.camera.position, this.car.pos);
     this.syncViewport(false);
 
