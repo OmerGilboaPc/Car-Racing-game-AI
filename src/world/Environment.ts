@@ -19,7 +19,7 @@ import {
   WebGLRenderer,
   type Object3D,
 } from 'three';
-import { ATMOSPHERES, type AtmosphereId, type AtmospherePreset } from './Atmosphere';
+import { ATMOSPHERES, rainy, type AtmosphereId, type AtmospherePreset } from './Atmosphere';
 import { fogUniforms } from './fog';
 import { SEA_Y } from './Track';
 
@@ -287,8 +287,13 @@ export class Environment {
     this.pmrem = new PMREMGenerator(renderer);
   }
 
-  setPreset(id: AtmosphereId, drawDistance: number): void {
-    const p = (this.preset = ATMOSPHERES[id] ?? ATMOSPHERES.sunset);
+  /** raining: overcast sky, wet road */
+  rain = false;
+
+  setPreset(id: AtmosphereId, drawDistance: number, rain = false): void {
+    this.rain = rain;
+    const base = ATMOSPHERES[id] ?? ATMOSPHERES.sunset;
+    const p = (this.preset = rain ? rainy(base) : base);
     const u = this.skyMat.uniforms;
     u.uZenith.value.copy(p.zenith);
     u.uMid.value.copy(p.mid);

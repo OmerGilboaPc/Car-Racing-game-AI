@@ -46,6 +46,8 @@ export interface TrackProfile {
   tagline: string;
   /** default time of day */
   atmosphere: 'sunset' | 'night' | 'day' | 'dawn';
+  /** raining by default */
+  rain?: boolean;
   /** curvature multiplier (higher = twistier) */
   curve: number;
   /** share of sections that are straight */
@@ -75,8 +77,9 @@ export const TRACKS: TrackProfile[] = [
   {
     id: 'downtown',
     name: 'NEON DOWNTOWN',
-    tagline: 'Tight, twisting canyons of glass and neon at midnight',
+    tagline: 'Tight, twisting, rain-soaked canyons of glass and neon',
     atmosphere: 'night',
+    rain: true,
     curve: 1.35,
     straights: 0.2,
     hills: 0.6,

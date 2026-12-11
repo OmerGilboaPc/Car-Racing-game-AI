@@ -4,6 +4,7 @@ import { Engine, QUALITY, isMobile, type QualityLevel } from '../core/Engine';
 import type { Input } from '../core/Input';
 import { clamp, damp, Rng } from '../core/math';
 import { ParticleSystem } from '../fx/Particles';
+import { Rain } from '../fx/Rain';
 import { SpeedLines } from '../fx/SpeedLines';
 import { buildCar, type CarModel } from '../vehicles/CarBuilder';
 import { CAR_DESIGNS } from '../vehicles/designs';
@@ -13,12 +14,15 @@ import { detailTexture, noiseTexture, roadTexture } from '../world/textures';
 import { Frame, Track, laneX, trackById, type TrackId } from '../world/Track';
 import { World } from '../world/World';
 import { CameraRig, type CameraTarget } from './CameraRig';
+import type { BoosterId } from './boosters';
 import { carById, carPhysics, type CarPhysics } from './cars';
 import { PickupKind, Pickups } from './Pickups';
 import { PlayerSim } from './Player';
 import { PlayerCar } from './PlayerCar';
-import { Racers, type Racer, type RacerContext } from './Racers';
-import { KNOCKOUT_GATE, RACE_SETUP, Run, isRaceMode, type RunResult } from './Run';
+import { AI_LEVELS, Racers, type Racer, type RacerContext } from './Racers';
+import { Cup } from './Cup';
+import type { MissionReport } from './Missions';
+import { KNOCKOUT_GATE, RACE_SETUP, Run, TRAP_COUNT, isRaceMode, type RunResult } from './Run';
 import type { GameMode, Save } from './Save';
 import { Traffic, type TrafficParams } from './Traffic';
 
@@ -65,13 +69,17 @@ export interface Hud {
   mode: GameMode;
   best: number;
   nextCheckpoint: number;
+  /** speed trap: last camera reading (km/h), cameras passed and total */
+  trapLast: number;
+  trapCount: number;
+  trapTotal: number;
 }
 
 export interface GameHooks {
   state(s: GameState, prev: GameState): void;
   popup(text: string, kind: PopupKind, sub?: string): void;
   countdown(n: number): void;
-  gameOver(r: RunResult, best: boolean, earned: number): void;
+  gameOver(r: RunResult, best: boolean, earned: number, report: MissionReport): void;
   damage(strength: number): void;
 }
 
@@ -112,6 +120,9 @@ export class Game {
     mode: 'endless',
     best: 0,
     nextCheckpoint: 0,
+    trapLast: 0,
+    trapCount: 0,
+    trapTotal: TRAP_COUNT,
   };
 
   private track: Track;
@@ -119,7 +130,7 @@ export class Game {
   private env: Environment;
   private traffic: Traffic;
   private racers: Racers;
-  private raceCtx: RacerContext = { traffic: [], playerS: 0, playerX: 0, playerV: 0, playerVmax: 70, go: false, finishS: Infinity, difficulty: 0, pace: 1 };
+  private raceCtx: RacerContext = { traffic: [], playerS: 0, playerX: 0, playerV: 0, playerVmax: 70, go: false, finishS: Infinity, difficulty: 0, pace: 1, level: 'normal' };
   private finishS = Infinity;
   /** knockout: gates passed by the player / each racer */
   private koPlayer = 0;
@@ -138,6 +149,7 @@ export class Game {
   private car: PlayerCar;
   private rig: CameraRig;
   private speedLines: SpeedLines;
+  private rain!: Rain;
   private sim: PlayerSim;
   private run: Run | null = null;
   private models = new Map<string, CarModel>();
@@ -170,6 +182,10 @@ export class Game {
   private dirtyRender = true;
   private menuParams: TrafficParams = { count: 0, minV: 18, maxV: 26, laneChange: 0, heavyBias: 0.2 };
   private launchHeld = false;
+  /** the championship in progress, if any */
+  cup: Cup | null = null;
+  /** boosters used up for the current run */
+  boosters = new Set<BoosterId>();
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -211,6 +227,8 @@ export class Game {
     this.rig = new CameraRig(this.engine.camera);
     this.speedLines = new SpeedLines();
     this.engine.camera.add(this.speedLines.mesh);
+    this.rain = new Rain(QUALITY[this.quality].level === 'low' ? 600 : 1400);
+    this.engine.camera.add(this.rain.mesh);
     scene.add(this.engine.camera);
 
     this.carId = save.data.selected;
@@ -275,8 +293,19 @@ export class Game {
     } else this.fresh = false;
   }
 
+  /** Is it raining on this track (or forced by the settings)? */
+  get raining(): boolean {
+    const w = this.save.data.settings.weather;
+    return w === 'rain' || (w === 'auto' && !!this.track.profile.rain);
+  }
+
   setAtmosphere(id: AtmosphereId): void {
-    this.env.setPreset(id, QUALITY[this.quality].drawDistance);
+    const rain = this.raining;
+    this.env.setPreset(id, QUALITY[this.quality].drawDistance, rain);
+    this.world.setWet(rain);
+    this.car.wet = rain;
+    this.rain.enabled = rain;
+    this.audio.setRain(rain ? 1 : 0);
     const p = this.env.preset;
     this.world.setLighting(p.lampGlow, p.windowGlow);
     this.car.headlights = p.headlights;
@@ -358,7 +387,17 @@ export class Game {
 
   // ------------------------------------------------------------------ public flow
 
+  /** Back to the player's chosen track after a championship took over. */
+  private restoreTrack(): void {
+    const id = this.save.data.track;
+    if (this.track.profile.id === id) return;
+    this.track.profile = trackById(id);
+    this.applyAtmosphere();
+    this.fresh = false;
+  }
+
   showMenu(): void {
+    if (this.state === 'gameover' || this.state === 'paused' || this.state === 'finishing') this.restoreTrack();
     if (!this.fresh || this.state === 'gameover' || this.state === 'paused' || this.state === 'finishing') {
       this.audio.setEngineRunning(false);
       this.prepareStart();
@@ -400,7 +439,30 @@ export class Game {
     this.sim.phys = this.physicsFor(this.carId);
   }
 
+  /** Start a new championship: round 1 on the first track. */
+  startCup(): void {
+    this.cup = new Cup();
+    this.startRace('cup');
+  }
+
+  /** Next championship round (or a new cup when the last one is over). */
+  nextCupRound(): void {
+    if (!this.cup || this.cup.done) this.cup = new Cup();
+    this.startRace('cup');
+  }
+
   startRace(mode: GameMode): void {
+    if (mode === 'cup') {
+      this.cup ??= new Cup();
+      if (this.track.profile.id !== this.cup.track) {
+        this.track.profile = trackById(this.cup.track);
+        this.applyAtmosphere();
+        this.fresh = false;
+      }
+    } else {
+      this.cup = null;
+      this.restoreTrack();
+    }
     this.mode = mode;
     if (!this.fresh) this.prepareStart();
     if (this.previewId !== this.carId) this.preview(this.carId);
@@ -411,6 +473,10 @@ export class Game {
     this.sim.reset(this.startS, laneX(START_LANE));
     this.run = new Run(mode, this.startS);
     this.hud.best = this.save.data.best[mode];
+    this.boosters = new Set(this.save.consumeBoosters());
+    if (this.boosters.has('tank')) this.sim.spareTank = 1;
+    if (this.boosters.has('shield')) this.run.shield = 1;
+    if (this.boosters.has('coins')) this.run.coinMult = 2;
     this.traffic.reset(this.seed);
     const race = isRaceMode(mode);
     this.racers.stop();
@@ -427,6 +493,8 @@ export class Game {
       const setup = RACE_SETUP[mode];
       this.racers.start(this.seed, setup.racers, this.startS, START_LANE, mode === 'duel');
       this.raceCtx.pace = setup.pace;
+      this.raceCtx.level = this.save.data.settings.difficulty;
+      this.run.placeMult = AI_LEVELS[this.raceCtx.level].coins;
       this.traffic.obstacles = this.racers.list;
       this.koRacer = this.racers.list.map(() => 0);
       this.racerAhead = this.racers.list.map(() => true);
@@ -437,7 +505,8 @@ export class Game {
     this.traffic.populate(this.startS, this.sim.x, params, race ? 160 : 90, 520);
     this.pickups.reset(this.seed, this.startS);
     if (mode === 'timeattack') this.pickups.setGate(0, this.run.nextCheckpoint);
-    if (mode === 'race' || mode === 'duel') this.pickups.setGate(0, this.finishS);
+    if (mode === 'race' || mode === 'duel' || mode === 'cup') this.pickups.setGate(0, this.finishS);
+    if (mode === 'speedtrap') this.pickups.setGate(0, this.run.nextCheckpoint);
     if (mode === 'knockout') this.pickups.setGate(0, this.startS + KNOCKOUT_GATE);
     this.rivalNextS = this.startS + 900;
     this.rivalBeaten = false;
@@ -568,7 +637,13 @@ export class Game {
     if (n === 0) {
       this.rig.setMode('chase');
       this.setState('racing');
-      if (this.launchHeld) {
+      if (this.boosters.has('launch')) {
+        sim.boostTimer = 2.8;
+        sim.v = Math.max(sim.v, 12);
+        this.hooks.popup('ROCKET START', 'start', 'booster');
+        this.audio.play('boost');
+        this.rig.addKick(0.9);
+      } else if (this.launchHeld) {
         sim.boostTimer = 1.2;
         this.hooks.popup('GREAT START', 'start', 'launch boost');
         this.audio.play('boost');
@@ -586,7 +661,13 @@ export class Game {
     const scaled = dt * this.timeScale;
     const steps = Math.min(4, Math.max(1, Math.ceil(scaled / STEP - 0.01)));
     const h = scaled / steps;
-    for (let i = 0; i < steps && this.state === 'racing'; i++) this.step(h);
+    for (let i = 0; i < steps && this.state === 'racing'; i++) {
+      this.step(h);
+      if (this.sim.spareUsed) {
+        this.hooks.popup('SPARE TANK', 'boost', 'nitro refilled');
+        this.audio.play('boost');
+      }
+    }
     this.updateHud();
   }
 
@@ -681,6 +762,30 @@ export class Game {
         this.audio.play('warn');
       }
       if (sec > 10) this.lastWarnSec = 99;
+    }
+
+    // speed trap cameras
+    if (run.mode === 'speedtrap') {
+      const slot = run.traps.length % 2;
+      const pts = run.checkTrap(sim.s, sim.kmh);
+      if (pts > 0) {
+        const kmh = run.traps[run.traps.length - 1];
+        this.hooks.popup(`${kmh} KM/H`, 'checkpoint', `SPEED TRAP ${run.traps.length}/${TRAP_COUNT} +${pts}`);
+        this.audio.play('checkpoint');
+        this.rig.addKick(0.3);
+        this.gateClear[slot] = sim.s + 160;
+        if (run.trapsDone) {
+          this.finish('finished');
+          return;
+        }
+        this.pickups.setGate(run.traps.length % 2, run.nextCheckpoint);
+      }
+      for (let k = 0; k < 2; k++) {
+        if (this.gateClear[k] > 0 && sim.s > this.gateClear[k]) {
+          this.gateClear[k] = -1;
+          if (k !== run.traps.length % 2) this.pickups.setGate(k, -1);
+        }
+      }
     }
 
     // rivals: one at a time, every ~1.8 km (not in the race modes: the whole field are rivals there)
@@ -917,6 +1022,20 @@ export class Game {
       return;
     }
     const severity = clamp(dv / 30, 0, 1);
+    if (run.shield > 0) {
+      // crash shield booster: bounce off instead of wrecking
+      run.shield--;
+      this.traffic.knock(car, dv * 0.6, sideX * 5);
+      sim.v = Math.max(cv, sim.v * 0.82);
+      sim.vx = -sideX * 3;
+      run.invuln = Math.max(run.invuln, 1.2);
+      this.car.impact(hx, hy, hz, 0.25);
+      this.rig.addShake(0.5);
+      this.audio.play('hit');
+      this.hooks.damage(0.25);
+      this.hooks.popup('SHIELD', 'boost', 'crash absorbed');
+      return;
+    }
     this.traffic.knock(car, dv * 0.55, sideX * (2.5 + severity * 6));
     sim.v = Math.max(cv * 0.5, sim.v * 0.3);
     sim.vx = -sideX * (3 + severity * 4);
@@ -932,7 +1051,7 @@ export class Game {
     }
     this.slowmo = 0.45;
     if (run.mode === 'endless') this.hooks.popup('CRASH', 'crash', run.hearts === 1 ? 'last life!' : `${run.hearts} lives left`);
-    else if (isRaceMode(run.mode)) this.hooks.popup('CRASH', 'crash', 'keep going!');
+    else if (isRaceMode(run.mode) || run.mode === 'speedtrap') this.hooks.popup('CRASH', 'crash', 'keep going!');
     else this.hooks.popup('CRASH', 'crash', '-3s');
   }
 
@@ -982,13 +1101,22 @@ export class Game {
       this.racers.standings(this.sim.s, this.playerFinishT, this.standingsTmp);
       result.order = this.standingsTmp.map((r) => ({ name: r.name, color: r.color, me: r.me, out: r.out }));
     }
+    if (run.mode === 'cup' && this.cup && result.order) {
+      const cup = this.cup;
+      cup.addRound(result.order);
+      const prize = cup.prize * run.coinMult;
+      result.coins += prize;
+      result.cup = { round: cup.round, rounds: cup.rounds, rows: cup.standings(), done: cup.done, pos: cup.playerPos, prize };
+      if (cup.done) this.save.recordCup(cup.playerPos);
+    }
     const earned = result.coins;
     const best = this.save.recordRun(run.mode, result.score, earned, result.distance, result.place);
+    const report = this.save.applyProgress(result, result.cup?.done ? 150 : 0);
     this.audio.setEngineRunning(false);
     this.audio.setMusic(0.45);
     if (this.finishReason === 'wrecked' || this.finishReason === 'eliminated') this.audio.play('gameover');
     this.setState('gameover');
-    this.hooks.gameOver(result, best, earned);
+    this.hooks.gameOver(result, best, earned, report);
   }
 
   // ------------------------------------------------------------------ visuals
@@ -1023,6 +1151,7 @@ export class Game {
     const sl = racing ? clamp((t.speed - 0.55) / 0.45, 0, 1) * 0.45 + (sim.nitroActive ? 0.75 : 0) + (sim.boostTimer > 0 ? 0.35 : 0) + sim.draft * 0.3 : 0;
     this.speedLines.intensity = damp(this.speedLines.intensity, sl, 5, dt);
     this.speedLines.update(dt, sim.v + 20);
+    this.rain.update(dt, sim.v, this.env.preset.id === 'night');
 
     this.env.update(this.time, this.engine.camera.position, this.car.pos);
     this.syncViewport(false);
@@ -1067,6 +1196,8 @@ export class Game {
       h.timeLeft = run.timeLeft;
       h.distance = run.distance;
       h.nextCheckpoint = Math.max(0, run.nextCheckpoint - sim.s);
+      h.trapCount = run.traps.length;
+      h.trapLast = run.traps.length ? run.traps[run.traps.length - 1] : 0;
     }
     h.rivalGap = this.traffic.rivalGap(sim.s);
     h.draft = sim.draft;

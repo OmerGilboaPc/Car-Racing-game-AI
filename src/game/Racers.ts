@@ -7,15 +7,31 @@ import { Frame, LANES, ROAD_HALF, Track, laneX } from '../world/Track';
 import type { Obstacle, TrafficCar } from './Traffic';
 
 /** Fictional rival drivers. Colours double as their HUD / marker colours. */
+/**
+ * Driving styles:
+ * - aggressive: blocks the player, bumps, burns nitro early
+ * - tactician: lives in the slipstream, slingshots past, saves nitro for the line
+ * - steady: clean lines, rarely makes a mistake
+ */
+export type RacerStyle = 'aggressive' | 'tactician' | 'steady';
+
 export const RACER_PROFILES = [
-  { name: 'BLAZE', design: 'spectre', paint: '#ff6a1a', accent: '#151515', skill: 1.0 },
-  { name: 'NOVA', design: 'volt', paint: '#2fd6ff', accent: '#f4f4f4', skill: 0.985 },
-  { name: 'RONIN', design: 'phantom', paint: '#b46bff', accent: '#151515', skill: 0.975 },
-  { name: 'VIPER', design: 'raider', paint: '#7cff4f', accent: '#151515', skill: 0.965 },
-  { name: 'KITE', design: 'kaze', paint: '#ffd21f', accent: '#202020', skill: 0.955 },
-  { name: 'MAKO', design: 'apex', paint: '#2f6bff', accent: '#f4f4f4', skill: 0.99 },
-  { name: 'JUNO', design: 'stallion', paint: '#ff3b6b', accent: '#f0e0b0', skill: 0.945 },
-] as const;
+  { name: 'BLAZE', design: 'spectre', paint: '#ff6a1a', accent: '#151515', skill: 1.0, style: 'aggressive' },
+  { name: 'NOVA', design: 'volt', paint: '#2fd6ff', accent: '#f4f4f4', skill: 0.985, style: 'tactician' },
+  { name: 'RONIN', design: 'phantom', paint: '#b46bff', accent: '#151515', skill: 0.975, style: 'steady' },
+  { name: 'VIPER', design: 'raider', paint: '#7cff4f', accent: '#151515', skill: 0.965, style: 'aggressive' },
+  { name: 'KITE', design: 'kaze', paint: '#ffd21f', accent: '#202020', skill: 0.955, style: 'tactician' },
+  { name: 'MAKO', design: 'apex', paint: '#2f6bff', accent: '#f4f4f4', skill: 0.99, style: 'steady' },
+  { name: 'JUNO', design: 'stallion', paint: '#ff3b6b', accent: '#f0e0b0', skill: 0.945, style: 'aggressive' },
+] as const satisfies ReadonlyArray<{ name: string; design: string; paint: string; accent: string; skill: number; style: RacerStyle }>;
+
+/** Difficulty presets for the AI field. */
+export const AI_LEVELS = {
+  easy: { pace: 0.95, mistakes: 1.7, block: 0.4, coins: 0.8 },
+  normal: { pace: 1, mistakes: 1, block: 1, coins: 1 },
+  hard: { pace: 1.035, mistakes: 0.45, block: 1.5, coins: 1.35 },
+} as const;
+export type AiLevel = keyof typeof AI_LEVELS;
 
 export const PLAYER_NAME = 'YOU';
 export const PLAYER_COLOR = '#ff2fb4';
@@ -43,6 +59,12 @@ export class Racer implements Obstacle {
   /** knocked out (Knockout mode): pulls over and stops racing */
   out = false;
   braking = false;
+  /** a brief mistake (lift, twitch): seconds remaining */
+  wobbleT = 0;
+  /** cooldown before the racer may block again */
+  blockCd = 0;
+  /** speed bonus after pulling out of a slipstream */
+  slingT = 0;
   readonly colorRgb: [number, number, number];
 
   constructor(
@@ -51,6 +73,7 @@ export class Racer implements Obstacle {
     readonly color: string,
     readonly skill: number,
     readonly model: CarModel,
+    readonly style: RacerStyle = 'steady',
   ) {
     this.halfW = model.halfW;
     this.halfL = model.halfL;
@@ -74,6 +97,8 @@ export interface RacerContext {
   difficulty: number;
   /** base pace of the field relative to the player's car (1 = same top speed) */
   pace: number;
+  /** difficulty preset chosen in the settings */
+  level: AiLevel;
 }
 
 /** Ahead-of-us obstacle seen by a racer. */
@@ -131,7 +156,7 @@ export class Racers {
       // one of the top drivers, side by side with the player
       const k = this.rng.pick([0, 5, 1]);
       const prof = RACER_PROFILES[k];
-      const r = new Racer(k, prof.name, prof.paint, Math.min(1.02, prof.skill + 0.02), this.models[k]);
+      const r = new Racer(k, prof.name, prof.paint, Math.min(1.02, prof.skill + 0.02), this.models[k], prof.style);
       const lane = playerLane < 3 ? playerLane + 1 : playerLane - 1;
       r.s = startS;
       r.lane = r.targetLane = lane;
@@ -150,7 +175,7 @@ export class Racers {
     }
     for (let i = 0; i < count && i < this.models.length; i++) {
       const prof = RACER_PROFILES[i];
-      const r = new Racer(i, prof.name, prof.paint, prof.skill, this.models[i]);
+      const r = new Racer(i, prof.name, prof.paint, prof.skill, this.models[i], prof.style);
       const [s, lane] = slots[count - 1 - i]; // the strongest drivers start at the front
       r.s = s;
       r.lane = r.targetLane = lane;
@@ -222,13 +247,24 @@ export class Racers {
     return true;
   }
 
+  /** Only civilian traffic matters for a blocking move (racers bump, that's the point). */
+  private laneClearOfTraffic(r: Racer, lane: number, ctx: RacerContext): boolean {
+    const lx = laneX(lane);
+    for (const c of ctx.traffic) {
+      if (!c.active || Math.abs(c.x - lx) > 2.5) continue;
+      if (c.s > r.s - 8 - c.halfL && c.s < r.s + 30 + c.halfL) return false;
+    }
+    return true;
+  }
+
   update(dt: number, ctx: RacerContext): void {
     this.time += dt;
     if (!this.active) return;
     const pv = ctx.playerVmax;
+    const lvl = AI_LEVELS[ctx.level];
     for (const r of this.list) {
       // the field scales with the player's car so every car can win a race
-      r.vmax = pv * ctx.pace * (1 + 0.03 * ctx.difficulty) * (0.965 + (r.skill - 0.94) * 1.1);
+      r.vmax = pv * ctx.pace * lvl.pace * (1 + 0.03 * ctx.difficulty) * (0.965 + (r.skill - 0.94) * 1.1);
       r.accel = 9 + 6 * r.skill;
       if (!ctx.go) {
         r.v = 0;
@@ -259,7 +295,25 @@ export class Racers {
       // slipstream behind any car 4..30 m ahead
       const inTow = lead.draftable && lead.gap > 3 && lead.gap < 30 && r.v > 25;
       r.draft = approach(r.draft, inTow ? 1 : 0, (inTow ? 0.9 : 2) * dt);
-      target *= 1 + 0.05 * r.draft;
+      target *= 1 + (r.style === 'tactician' ? 0.065 : 0.05) * r.draft;
+
+      // mistakes: a lift or a twitch now and then (steady drivers rarely slip)
+      if (r.wobbleT > 0) {
+        r.wobbleT -= dt;
+        target *= 0.9;
+      } else if (!r.finished && r.v > r.vmax * 0.7) {
+        const rate = (r.style === 'steady' ? 0.012 : 0.03) * (1.06 - r.skill) * 20 * lvl.mistakes;
+        if (this.rng.chance(dt * rate)) {
+          r.wobbleT = this.rng.range(0.5, 1.1);
+          r.vx += this.rng.sign() * 1.6;
+        }
+      }
+
+      // slingshot: a tactician (or anyone stuck in a tow) pulls out and passes with the extra speed
+      if (r.slingT > 0) {
+        r.slingT -= dt;
+        target *= 1.05;
+      }
 
       // nitro on clear road, a bit more eager when the player is close
       r.nitro = Math.min(1, r.nitro + 0.035 * dt);
@@ -270,7 +324,14 @@ export class Racers {
         // save some nitro for the final sprint
         r.nitroT = 2.6;
         r.nitro = 0;
-      } else if (r.nitro > 0.6 && lead.gap > 90 && !r.finished && r.v > r.vmax * 0.8 && this.rng.chance(dt * (Math.abs(gap) < 60 ? 0.5 : 0.12))) {
+      } else if (
+        r.style !== 'tactician' &&
+        r.nitro > (r.style === 'aggressive' ? 0.45 : 0.6) &&
+        lead.gap > 90 &&
+        !r.finished &&
+        r.v > r.vmax * 0.8 &&
+        this.rng.chance(dt * (Math.abs(gap) < 60 ? (r.style === 'aggressive' ? 0.8 : 0.5) : 0.12))
+      ) {
         r.nitroT = 2.2;
         r.nitro -= 0.6;
       }
@@ -279,6 +340,38 @@ export class Racers {
       r.changeCd -= dt;
       const look = 14 + r.v * 0.9;
       const changing = Math.abs(r.x - laneX(r.targetLane)) > 0.3;
+      // defend: block the player when they are closing in right behind
+      r.blockCd -= dt;
+      const behindGap = r.s - ctx.playerS;
+      if (
+        r.style !== 'steady' &&
+        !changing &&
+        r.blockCd <= 0 &&
+        behindGap > 6 &&
+        behindGap < 28 &&
+        ctx.playerV > r.v + 1 &&
+        Math.abs(ctx.playerX - r.x) > 1.6 &&
+        Math.abs(ctx.playerX - r.x) < 5
+      ) {
+        r.blockCd = this.rng.range(2.5, 4.5) / lvl.block;
+        const l = r.lane + Math.sign(ctx.playerX - r.x);
+        if (l >= 0 && l < LANES && this.rng.chance((r.style === 'aggressive' ? 0.75 : 0.4) * Math.min(1, lvl.block)) && this.laneClearOfTraffic(r, l, ctx)) {
+          r.targetLane = l;
+          r.changeCd = 1.2;
+        }
+      }
+      // tow pass: pull out of a close slipstream to overtake
+      if (r.draft > 0.8 && lead.gap < 9 && lead.v > r.v - 3 && r.changeCd <= 0 && !changing && r.slingT <= 0) {
+        const dirs = this.rng.chance(0.5) ? [-1, 1] : [1, -1];
+        for (const d of dirs) {
+          const l = r.lane + d;
+          if (l < 0 || l >= LANES || !this.laneClear(r, l, ctx)) continue;
+          r.targetLane = l;
+          r.changeCd = 1;
+          r.slingT = r.style === 'tactician' ? 2.2 : 1.4;
+          break;
+        }
+      }
       if (lead.gap < look && lead.v < target - 1.5 && r.changeCd <= 0 && !changing) {
         let best = -1;
         let bestGap = lead.gap + 6;

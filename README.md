@@ -21,14 +21,17 @@ enabled, see [Deployment](#deploying-to-github-pages)).
   street lights, billboards and overhead gantry signs.
 - **Four tracks**, each with its own layout character and time of day:
   - **Sunset Coast**: palm-lined seafront, downtown towers and the bay bridge.
-  - **Neon Downtown**: tight, twisting canyons of glass and neon at midnight.
+  - **Neon Downtown**: tight, twisting, rain-soaked canyons of glass and neon at midnight.
   - **Harbor Bridges**: long sweeping spans high over the bay in daylight.
   - **Dawn Ridge**: rolling hills and fast esses at first light.
 - **Four times of day:** sunset, night (lit windows, light pools, headlights), day and dawn.
   By default each track uses its own; Settings can force one.
+- **Rain.** GPU-animated rain streaks, a wet, glossy road that reflects the lights, an overcast
+  sky, tyre spray and a rain ambience. Neon Downtown is wet by default; Settings can turn rain
+  on or off anywhere.
 - **HDR rendering:** bloom on lamps, tail lights, headlights and neon (stronger at night), ACES
   tone mapping, MSAA and a lens vignette. Bloom is off on the Low preset.
-- **10 detailed sports cars**, built from lofted body surfaces with real wheel arches, lights,
+- **14 detailed sports cars**, built from lofted body surfaces with real wheel arches, lights,
   spoilers, diffusers and spinning, steering wheels. Each car has its own acceleration, top speed,
   handling, nitro capacity and engine sound.
 - **Arcade handling.** The car yaws into a turn instead of sliding sideways. The rear steps out
@@ -43,22 +46,45 @@ enabled, see [Deployment](#deploying-to-github-pages)).
 - **Scoring:** points for distance, overtakes and near misses, and a combo chain that builds a
   multiplier of up to x5. After every run you earn garage coins: 1 per 300 points, plus 25 for
   each rival you beat.
-- **Five modes:**
+- **Seven modes:**
   - **Street Race.** Eight cars on a closed road with no traffic: you against seven AI drivers
     over 5 km, starting from a grid. A progress bar shows the field, and the results screen
     shows the finishing order. Coins are paid by finishing place.
+  - **Championship.** Four rounds, one on every track, with points for every finish
+    (10-8-6-5-4-3-2-1). The top three overall win a coin prize.
   - **Duel.** One on one against a top driver over 3 km, side by side from the start.
+  - **Speed Trap.** Eight speed cameras through traffic; each one scores the speed you carry
+    through it.
   - **Knockout.** Through live traffic, a gate closes every kilometre and the last car through
     it is out. Be the last one standing.
   - **Endless.** You have 3 lives and the traffic thickens as you go.
   - **Time Attack.** Checkpoint gates add time and crashes cost 3 seconds.
-- **AI racers** (BLAZE, NOVA, RONIN, VIPER, KITE, MAKO and JUNO) pick lanes, slipstream, use
-  nitro on clear road, sprint for the line in the last 700 m and lean on you door to door. The
-  field is tuned to your car's stock top speed, so every car can win and upgrades give a real
-  edge. A live standings board shows the gaps.
-- **Garage.** Browse, unlock and select cars, and buy **upgrades** for each car you own:
-  Engine (top speed and acceleration), Nitro (capacity) and Grip (handling), three levels each.
-  Progress is saved in `localStorage`.
+- **AI racers** (BLAZE, NOVA, RONIN, VIPER, KITE, MAKO and JUNO) each have a driving style:
+  - *Aggressive* drivers block you when you close in from behind and burn nitro early.
+  - *Tacticians* live in the slipstream, slingshot past and save nitro for the line.
+  - *Steady* drivers rarely make a mistake.
+
+  Everyone picks lanes, slipstreams, pulls out of a tow to pass, makes the odd mistake, sprints
+  for the line in the last 700 m and leans on you door to door. The field is tuned to your car's
+  stock top speed, so every car can win and upgrades give a real edge. **AI difficulty** (Easy,
+  Normal, Hard) changes their pace, mistakes and blocking, and the race coins (-20% / +35%).
+- **Garage and Upgrade Station.** Browse, unlock and select cars. Each car you own has five
+  parts, each with five levels:
+  - Engine: top speed.
+  - Turbo: acceleration.
+  - Nitro Tank: nitro duration.
+  - Booster: nitro speed.
+  - Grip: handling.
+- **Boosters.** One-use items bought in the Upgrade Station and equipped on the mode screen
+  before a race:
+  - Rocket Start: a guaranteed launch with a long boost.
+  - Spare Tank: a second full nitro tank.
+  - Crash Shield: shrugs off your first big crash.
+  - Coin Doubler: doubles the race's coins.
+- **Driver level and missions.** Every race earns XP, and each level-up pays coins. Three
+  missions are always active, such as "make 25 near misses" or "win a Duel". Completing one
+  pays coins and XP and deals a new one.
+- Progress is saved in `localStorage`.
 - **Procedural audio** through the Web Audio API: an engine synth per car with gear shifts,
   wind, nitro hiss, tyre squeal, barrier scrape, crashes, UI sounds and a synthwave soundtrack.
 - **Mobile first:**
@@ -87,20 +113,24 @@ enabled, see [Deployment](#deploying-to-github-pages)).
 
 ## Cars
 
-| Car           | Price | Top speed | Engine          |
-| ------------- | ----: | --------: | --------------- |
-| Vortex GT     |  free |  250 km/h | V6              |
-| Kaze R        |   350 |  262 km/h | turbo 4         |
-| Dune Raider   |   550 |  266 km/h | turbo 4         |
-| Thunder V8    |   800 |  284 km/h | V8              |
-| Stallion GT   | 1,100 |  292 km/h | V8              |
-| Aero EV       | 1,500 |  296 km/h | electric        |
-| Neon Spectre  | 2,600 |  318 km/h | V10             |
-| Phantom X     | 4,200 |  342 km/h | V12             |
-| Volt One      | 5,200 |  336 km/h | electric        |
-| Apex LM       | 7,500 |  365 km/h | V10             |
+| Car           |  Price | Top speed | Engine          |
+| ------------- | -----: | --------: | --------------- |
+| Vortex GT     |   free |  288 km/h | V6              |
+| Kaze R        |    350 |  302 km/h | turbo 4         |
+| Dune Raider   |    550 |  306 km/h | turbo 4         |
+| Thunder V8    |    800 |  326 km/h | V8              |
+| Hornet RS     |    950 |  318 km/h | turbo 4         |
+| Stallion GT   |  1,100 |  336 km/h | V8              |
+| Aero EV       |  1,500 |  340 km/h | electric        |
+| Neon Spectre  |  2,600 |  366 km/h | V10             |
+| Titan GTR     |  3,300 |  378 km/h | V8              |
+| Phantom X     |  4,200 |  394 km/h | V12             |
+| Volt One      |  5,200 |  386 km/h | electric        |
+| Zephyr S      |  6,200 |  410 km/h | V12             |
+| Apex LM       |  7,500 |  420 km/h | V10             |
+| Nebula X      | 10,000 |  445 km/h | electric        |
 
-Top speeds are stock; engine upgrades add up to 7.5%.
+Top speeds are stock; a fully upgraded engine adds 10%, and nitro adds another 25–35% on top.
 
 ---
 

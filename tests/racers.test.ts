@@ -60,7 +60,7 @@ describe('AI racers', () => {
       // the "player" cruises at 88% of top speed in the far-left lane
       const vmax = 75;
       let ps = 60;
-      const ctx: RacerContext = { traffic: traffic.cars, playerS: ps, playerX: laneX(0), playerV: 0, playerVmax: vmax, go: true, finishS, difficulty: 0.4, pace: RACE_SETUP.knockout.pace };
+      const ctx: RacerContext = { traffic: traffic.cars, playerS: ps, playerX: laneX(0), playerV: 0, playerVmax: vmax, go: true, finishS, difficulty: 0.4, level: 'normal', pace: RACE_SETUP.knockout.pace };
       let overlaps = 0;
       const dt = 1 / 60;
       for (let i = 0; i < 60 * 150; i++) {

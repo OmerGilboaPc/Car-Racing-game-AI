@@ -86,6 +86,7 @@ export class AudioEngine {
     squeal: GainNode;
     squealFilter: BiquadFilterNode;
   } | null = null;
+
   private engineOn = false;
   private musicOn = false;
   private musicIntensity = 0;
@@ -162,7 +163,16 @@ export class AudioEngine {
     scrape: GainNode;
     squeal: GainNode;
     squealFilter: BiquadFilterNode;
+    rain: GainNode;
   } | null = null;
+
+  private rainLevel = 0;
+
+  /** Rain ambience: a soft, high hiss (0 = off). */
+  setRain(level: number): void {
+    this.rainLevel = level;
+    if (this.ctx && this.loops) this.loops.rain.gain.setTargetAtTime(level * 0.11, this.ctx.currentTime, 0.6);
+  }
 
   /** Noise-based loops (intake roar, wind, nitro hiss, scrape, tyre squeal) – built once. */
   private buildLoops(): void {
@@ -186,7 +196,9 @@ export class AudioEngine {
     const [scrape] = loop(0.9, 'bandpass', 3400, 3);
     // a very narrow band of noise reads as the tonal howl of a sliding tyre
     const [squeal, squealFilter] = loop(1, 'bandpass', 1750, 9);
-    this.loops = { intake, intakeFilter, wind, windFilter, nitro, scrape, squeal, squealFilter };
+    const [rain] = loop(0.85, 'highpass', 2200, 0.5);
+    rain.gain.value = this.rainLevel * 0.11;
+    this.loops = { intake, intakeFilter, wind, windFilter, nitro, scrape, squeal, squealFilter, rain };
   }
 
   private buildEngine(): void {
