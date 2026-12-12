@@ -23,6 +23,10 @@ export const THRILL_NEAR_BONUS = 2;
 export const THRILL_CRASH = 5;
 /** Daily Challenge: coins for the first clear of the day */
 export const DAILY_REWARD = 500;
+/** Pursuit: escape distance, police units and the coins for getting away */
+export const PURSUIT_DISTANCE = 5000;
+export const PURSUIT_UNITS = 3;
+export const PURSUIT_ESCAPE_COINS = 320;
 
 export type RaceModeId = 'race' | 'knockout' | 'duel' | 'cup';
 
@@ -72,7 +76,7 @@ export interface RunResult {
   time: number;
   maxChain: number;
   checkpoints: number;
-  reason: 'wrecked' | 'timeup' | 'finished' | 'eliminated';
+  reason: 'wrecked' | 'timeup' | 'finished' | 'eliminated' | 'busted';
   /** speed trap: km/h through each camera */
   traps: number[];
   /** daily challenge target score (0 = not a daily) */
@@ -85,6 +89,8 @@ export interface RunResult {
   daily?: { cleared: boolean; reward: number; streak: number };
   /** career event result: stars this run, best so far, newly earned stars and their coins */
   career?: { event: string; stars: number; best: number; newStars: number; reward: number };
+  /** car mastery after this run: level, the level before, coins for new levels, progress to the next */
+  mastery?: { car: string; level: number; prev: number; reward: number; progress: number };
   /** trophies unlocked by this run */
   trophies?: Array<{ name: string; reward: number }>;
   /** championship: standings after this round */
@@ -126,6 +132,8 @@ export class Run {
   traps: number[] = [];
   /** daily challenge: target score (0 otherwise) */
   target = 0;
+  /** pursuit: the busted meter (1 = caught) */
+  heat = 0;
 
   constructor(readonly mode: GameMode, readonly startS: number) {
     if (mode === 'nearmiss') this.timeLeft = THRILL_TIME;
@@ -256,7 +264,7 @@ export class Run {
     this.chainTimer = 0;
     if (this.invuln > 0) return false;
     this.invuln = 2.2;
-    if (isRaceMode(this.mode) || this.mode === 'speedtrap') return false; // a crash only costs time
+    if (isRaceMode(this.mode) || this.mode === 'speedtrap' || this.mode === 'pursuit') return false; // a crash only costs time
     if (this.mode === 'timeattack') {
       this.timeLeft = Math.max(0, this.timeLeft - 3);
       return false;
@@ -274,7 +282,8 @@ export class Run {
     const rivalCoins = this.rivals * RIVAL_COINS;
     const setup = isRaceMode(this.mode) ? RACE_SETUP[this.mode] : null;
     const field = setup ? setup.racers + 1 : 0;
-    const placeCoins = setup && this.place > 0 ? Math.round(setup.placeCoins[Math.min(setup.placeCoins.length - 1, this.place - 1)] * this.placeMult) : 0;
+    let placeCoins = setup && this.place > 0 ? Math.round(setup.placeCoins[Math.min(setup.placeCoins.length - 1, this.place - 1)] * this.placeMult) : 0;
+    if (this.mode === 'pursuit' && reason === 'finished') placeCoins = Math.round(PURSUIT_ESCAPE_COINS * this.placeMult);
     return {
       mode: this.mode,
       score: Math.floor(this.score),

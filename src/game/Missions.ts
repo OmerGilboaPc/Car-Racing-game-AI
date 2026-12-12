@@ -33,6 +33,7 @@ export const MISSION_POOL: MissionDef[] = [
   { id: 'daily', text: 'Clear a Daily Challenge', target: 1, reward: 200, kind: 'sum', metric: (r) => (r.daily?.cleared ? 1 : 0) },
   { id: 'stars', text: 'Earn 3 career stars', target: 3, reward: 220, kind: 'sum', metric: (r) => r.career?.newStars ?? 0 },
   { id: 'forest', text: 'Drive 15 km on the forest tracks', target: 15000, reward: 200, kind: 'sum', metric: (r) => (r.track === 'alpine' || r.track === 'lakeside' ? r.distance : 0), unit: 'km' },
+  { id: 'escape', text: 'Escape a Pursuit', target: 1, reward: 260, kind: 'sum', metric: (r) => (r.mode === 'pursuit' && r.reason === 'finished' ? 1 : 0) },
   { id: 'races', text: 'Finish 5 races of any kind', target: 5, reward: 160, kind: 'sum', metric: () => 1 },
 ];
 

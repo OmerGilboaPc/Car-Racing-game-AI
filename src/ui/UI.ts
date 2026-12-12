@@ -16,6 +16,7 @@ import { dailySpec, dayKey } from '../game/Daily';
 import { DAILY_REWARD } from '../game/Run';
 import { CAREER, MAX_STARS, goalText, tierOpen, totalStars, type CareerEvent } from '../game/Career';
 import { LOGIN_REWARDS } from '../game/LoginReward';
+import { MASTERY_KM, MASTERY_MAX, masteryLevel, masteryProgress } from '../game/Mastery';
 
 const MODE_NAMES: Record<GameMode, string> = {
   endless: 'ENDLESS',
@@ -27,12 +28,13 @@ const MODE_NAMES: Record<GameMode, string> = {
   speedtrap: 'SPEED TRAP',
   nearmiss: 'THRILL RIDE',
   daily: 'DAILY CHALLENGE',
+  pursuit: 'PURSUIT',
 };
 const isRace = (m: GameMode): m is 'race' | 'knockout' | 'duel' | 'cup' => m === 'race' || m === 'knockout' || m === 'duel' || m === 'cup';
 import type { AtmosphereId } from '../world/Atmosphere';
 
 type BaseScreen = 'loading' | 'menu' | 'mode' | 'garage' | 'tune' | 'career' | 'hud';
-type Overlay = 'pause' | 'over' | 'settings' | 'confirm' | 'trophies' | 'login';
+type Overlay = 'pause' | 'over' | 'settings' | 'confirm' | 'trophies' | 'login' | 'photo';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -241,7 +243,8 @@ export class UI implements GameHooks {
       wrecked: 'WRECKED',
       timeup: "TIME'S UP",
       eliminated: 'KNOCKED OUT',
-      finished: r.place === 1 ? (r.mode === 'knockout' ? 'LAST ONE STANDING' : r.mode === 'duel' ? 'DUEL WON!' : 'WINNER!') : r.mode === 'duel' ? 'DUEL LOST' : `FINISHED P${r.place}`,
+      busted: 'BUSTED!',
+      finished: r.mode === 'pursuit' ? 'ESCAPED!' : r.place === 1 ? (r.mode === 'knockout' ? 'LAST ONE STANDING' : r.mode === 'duel' ? 'DUEL WON!' : 'WINNER!') : r.mode === 'duel' ? 'DUEL LOST' : `FINISHED P${r.place}`,
     };
     const daily = r.daily;
     const career = r.career ? CAREER.flatMap((t) => t.events).find((e) => e.id === r.career!.event) : undefined;
@@ -255,7 +258,7 @@ export class UI implements GameHooks {
         : 'CHALLENGE FAILED'
       : cup && cup.done ? (cup.pos === 1 ? 'CHAMPION!' : `CUP: P${cup.pos}`) : cup ? `ROUND ${cup.round}: P${r.place}` : r.mode === 'speedtrap' && r.reason === 'finished' ? 'TRAPS CLEARED' : titles[r.reason];
     $('over-title').classList.toggle('win', r.career ? r.career.stars > 0 : daily ? daily.cleared : cup ? cup.done && cup.pos === 1 : r.reason === 'finished' && r.place === 1);
-    $('over-score').textContent = formatInt(r.score);
+    this.countUp($('over-score'), r.score, 1100);
     $('over-best').classList.toggle('hidden', !best);
     const race = isRace(r.mode);
     const bestPlace = isRace(r.mode) ? this.save.data.bestPlace[r.mode] : 0;
@@ -273,8 +276,11 @@ export class UI implements GameHooks {
     $('over-overtakes').textContent = String(r.overtakes);
     $('over-near').textContent = String(r.nearMisses);
     const trap = r.mode === 'speedtrap';
-    $('over-rivals-label').textContent = race ? 'POSITION' : trap ? 'AVG TRAP' : 'RIVALS';
-    $('over-rivals').textContent = race
+    const chase = r.mode === 'pursuit';
+    $('over-rivals-label').textContent = race ? 'POSITION' : trap ? 'AVG TRAP' : chase ? 'POLICE' : 'RIVALS';
+    $('over-rivals').textContent = chase
+      ? r.reason === 'finished' ? 'ESCAPED' : 'BUSTED'
+      : race
       ? `${r.place}/${r.field}`
       : trap
         ? `${r.traps.length ? Math.round(r.traps.reduce((a, b) => a + b, 0) / r.traps.length) : 0} km/h`
@@ -283,7 +289,7 @@ export class UI implements GameHooks {
     $('over-coins').textContent = formatInt(earned);
     const parts = [`${formatInt(r.scoreCoins)} score`];
     if (r.rivalCoins > 0) parts.push(`${formatInt(r.rivalCoins)} rivals`);
-    if (r.placeCoins > 0) parts.push(`${formatInt(r.placeCoins)} for P${r.place}`);
+    if (r.placeCoins > 0) parts.push(chase ? `${formatInt(r.placeCoins)} escape` : `${formatInt(r.placeCoins)} for P${r.place}`);
     if (cup && cup.prize > 0) parts.push(`${formatInt(cup.prize)} cup prize`);
     if (daily && daily.reward > 0) parts.push(`${formatInt(daily.reward)} daily`);
     if (r.career && r.career.reward > 0) parts.push(`${formatInt(r.career.reward)} career`);
@@ -358,6 +364,24 @@ export class UI implements GameHooks {
       }
       ms.appendChild(li);
     }
+    if (r.mastery) {
+      // car mastery: a slim progress row, highlighted on a level-up
+      const m = r.mastery;
+      const li = document.createElement('li');
+      li.className = m.level > m.prev ? 'trophy mastery' : 'mastery';
+      const name = carById(m.car).name;
+      li.textContent = m.level > m.prev ? `${name} MASTERY ${m.level}!` : `${name} MASTERY ${m.level}${m.level >= MASTERY_MAX ? ' · MAX' : ''}`;
+      const bar = document.createElement('i');
+      bar.className = 'mastery-bar';
+      bar.style.setProperty('--p', `${Math.round(m.progress * 100)}%`);
+      li.appendChild(bar);
+      if (m.reward > 0) {
+        const b = document.createElement('b');
+        b.textContent = `+${formatInt(m.reward)}`;
+        li.appendChild(b);
+      }
+      ms.appendChild(li);
+    }
     let trophyCoins = 0;
     for (const t of r.trophies ?? []) {
       trophyCoins += t.reward;
@@ -369,8 +393,8 @@ export class UI implements GameHooks {
       li.appendChild(b);
       ms.appendChild(li);
     }
-    const extra = report.bonusCoins + trophyCoins + (daily?.reward ?? 0) + (r.career?.reward ?? 0);
-    if (extra > 0) $('over-coins').textContent = formatInt(earned + extra);
+    const extra = report.bonusCoins + trophyCoins + (daily?.reward ?? 0) + (r.career?.reward ?? 0) + (r.mastery?.reward ?? 0);
+    this.countUp($('over-coins'), earned + extra, 1300, 350);
     if (report.completed.length || r.trophies?.length || report.levelAfter > report.levelBefore) window.setTimeout(() => this.sfx('unlock'), 900);
     $('btn-again').textContent = cup ? (cup.done ? 'NEW CUP' : `ROUND ${cup.round + 1} ›`) : career ? 'RETRY EVENT' : 'RACE AGAIN';
     this.open('over');
@@ -395,7 +419,9 @@ export class UI implements GameHooks {
     this.el.hudTimer.classList.toggle('hidden', !timed);
     this.el.hudCp.classList.toggle('hidden', !ta);
     this.el.hudPos.classList.toggle('hidden', !race);
-    this.el.hudTogo.classList.toggle('hidden', !race);
+    this.el.hudTogo.classList.toggle('hidden', !race && mode !== 'pursuit');
+    $('hud-pursuit').classList.toggle('hidden', mode !== 'pursuit');
+    $('screen-hud').classList.toggle('pursuit-mode', mode === 'pursuit');
     this.el.hudStandings.classList.toggle('hidden', !race);
     this.el.hudStandings.innerHTML = '';
     this.standingRows.length = 0;
@@ -453,6 +479,19 @@ export class UI implements GameHooks {
       }
     } else if (isRace(h.mode)) {
       this.updateRaceHud(h);
+    } else if (h.mode === 'pursuit') {
+      const togo = h.togo >= 1000 ? `${(h.togo / 1000).toFixed(1)} km` : `${Math.round(h.togo / 10) * 10} m`;
+      this.set('togo', togo, () => (e.hudTogo.textContent = `ESCAPE IN ${togo}`));
+      const heat = Math.round(h.heat * 100);
+      this.set('heat', heat, () => {
+        const bar = $('hud-heat');
+        bar.style.transform = `scaleX(${heat / 100})`;
+        $('hud-pursuit').classList.toggle('danger', h.danger);
+      });
+      const gap = h.copGap === Infinity ? '—' : h.copGap < 1 ? 'ON YOU' : `${Math.round(h.copGap)} m`;
+      this.set('cops', gap, () => ($('hud-cops').textContent = `POLICE ${gap}`));
+      const close = h.copGap < 45;
+      this.set('copsClose', close, () => $('screen-hud').classList.toggle('cops-close', close));
     } else if (h.mode === 'speedtrap') {
       const last = h.trapLast > 0 ? `${h.trapLast}` : '---';
       this.set('timer', last, () => (e.hudTimer.textContent = last));
@@ -562,6 +601,7 @@ export class UI implements GameHooks {
     $('mode-best-cup').textContent = d.bestPlace.cup === 1 ? 'CHAMPION' : d.bestPlace.cup ? `P${d.bestPlace.cup}` : '–';
     $('mode-best-trap').textContent = formatInt(d.best.speedtrap);
     $('mode-best-thrill').textContent = formatInt(d.best.nearmiss);
+    $('mode-best-pursuit').textContent = d.best.pursuit ? formatInt(d.best.pursuit) : '–';
     this.renderDaily();
     $('trophy-count').textContent = `${d.trophies.length}/${TROPHIES.length}`;
     $('mode-career-stars').textContent = `${totalStars(d.career)} / ${MAX_STARS}`;
@@ -571,6 +611,13 @@ export class UI implements GameHooks {
     this.renderLoadout();
     this.renderProgress();
     $('menu-car-name').textContent = carById(d.selected).name;
+    // notification dot: something in the garage can be bought right now
+    const lv = this.save.upgradesOf(d.selected);
+    const sel = carById(d.selected);
+    const canUpgrade = UPGRADE_KINDS.some((k) => lv[k] < UPGRADE_MAX && d.coins >= upgradeCost(sel, lv[k]));
+    const canBuy = CARS.some((c) => c.price > 0 && !this.save.isUnlocked(c.id) && d.coins >= c.price);
+    $('btn-garage').classList.toggle('has-dot', canUpgrade || canBuy);
+    document.querySelector('.mode-pursuit')?.classList.toggle('is-new', !d.best.pursuit);
   }
 
   // ------------------------------------------------------------------ career
@@ -766,6 +813,17 @@ export class UI implements GameHooks {
     bar('handling', car.handling / 1.25, up.handling / 1.25, (up.handling * 10).toFixed(1));
     bar('nitro', car.nitro / 1.55, up.nitro / 1.55, `${(3 + 4 * up.nitro).toFixed(1)}s`);
     this.classBadge('garage-class', up);
+    // car mastery: level and progress to the next one (owned cars)
+    const mb = $('garage-mastery');
+    mb.classList.toggle('hidden', !owned);
+    if (owned) {
+      const m = this.save.data.mastery[car.id] ?? 0;
+      const lv = masteryLevel(m);
+      mb.querySelector('b')!.textContent = lv >= MASTERY_MAX ? 'MASTERED' : `MASTERY ${lv}`;
+      (mb.querySelector('u') as HTMLElement).style.width = `${Math.round(masteryProgress(m) * 100)}%`;
+      mb.classList.toggle('max', lv >= MASTERY_MAX);
+      mb.title = lv >= MASTERY_MAX ? 'Fully mastered' : `${((MASTERY_KM[lv] * 1000 - m) / 1000).toFixed(1)} km to mastery ${lv + 1}`;
+    }
     $<HTMLButtonElement>('btn-tune').disabled = !owned;
     const dots = $('garage-dots');
     dots.innerHTML = '';
@@ -1175,6 +1233,10 @@ export class UI implements GameHooks {
 
   /** Esc / P / gamepad start. */
   handlePause(): void {
+    if (this.overlays.has('photo')) {
+      this.closePhoto();
+      return;
+    }
     if (this.overlays.has('settings')) {
       this.closeSettings();
       return;
@@ -1204,6 +1266,125 @@ export class UI implements GameHooks {
       if (this.base === 'garage') this.game.showMenu();
       this.setBase('menu');
     }
+  }
+
+  private countTokens = new WeakMap<HTMLElement, number>();
+
+  /** Animate a number from 0 up to `to` (ease-out), e.g. the results score and coins. */
+  private countUp(el: HTMLElement, to: number, ms: number, delay = 0): void {
+    const token = (this.countTokens.get(el) ?? 0) + 1;
+    this.countTokens.set(el, token);
+    el.textContent = '0';
+    if (to <= 0) return;
+    const t0 = performance.now() + delay;
+    const step = (now: number): void => {
+      if (this.countTokens.get(el) !== token) return;
+      const k = Math.min(1, Math.max(0, (now - t0) / ms));
+      const e = 1 - Math.pow(1 - k, 3);
+      el.textContent = formatInt(Math.round(to * e));
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  // ------------------------------------------------------------------ photo mode
+
+  private photoFilter = 'none';
+  private static readonly PHOTO_FILTERS: Record<string, string> = {
+    none: 'none',
+    vivid: 'saturate(1.45) contrast(1.12)',
+    warm: 'sepia(0.35) saturate(1.3) contrast(1.05) brightness(1.04)',
+    cool: 'hue-rotate(-18deg) saturate(1.5) contrast(1.15)',
+    noir: 'grayscale(1) contrast(1.35) brightness(0.95)',
+  };
+
+  private openPhoto(): void {
+    if (this.game.state !== 'paused') return;
+    this.close('pause');
+    this.game.enterPhoto();
+    document.body.classList.add('photo-mode');
+    this.open('photo');
+  }
+
+  private closePhoto(): void {
+    if (!this.overlays.has('photo')) return;
+    this.close('photo');
+    this.game.exitPhoto();
+    document.body.classList.remove('photo-mode');
+    this.setPhotoFilter('none');
+    if (this.game.state === 'paused') this.open('pause');
+  }
+
+  private setPhotoFilter(id: string): void {
+    this.photoFilter = id;
+    const css = UI.PHOTO_FILTERS[id] ?? 'none';
+    const canvas = document.querySelector('canvas');
+    if (canvas) canvas.style.filter = css === 'none' ? '' : css;
+    for (const b of Array.from(document.querySelectorAll<HTMLElement>('#photo-filters .chip'))) b.classList.toggle('active', b.dataset.filter === id);
+  }
+
+  private snapPhoto(): void {
+    const url = this.game.snapshot(UI.PHOTO_FILTERS[this.photoFilter] ?? 'none');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `street-rush-${Date.now()}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    this.sfx('confirm');
+    this.toast('Photo saved');
+    const el = $('screen-photo');
+    el.classList.remove('flash');
+    void el.offsetWidth;
+    el.classList.add('flash');
+  }
+
+  /** Drag to orbit, wheel or pinch to zoom, filter chips and the lens slider. */
+  private bindPhoto(): void {
+    const el = $('screen-photo');
+    const pts = new Map<number, { x: number; y: number }>();
+    let pinch = 0;
+    el.addEventListener('pointerdown', (ev) => {
+      if ((ev.target as HTMLElement).closest('button, input, label')) return;
+      el.setPointerCapture(ev.pointerId);
+      pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()];
+        pinch = Math.hypot(a.x - b.x, a.y - b.y);
+      }
+    });
+    el.addEventListener('pointermove', (ev) => {
+      const p = pts.get(ev.pointerId);
+      if (!p) return;
+      const dx = ev.clientX - p.x;
+      const dy = ev.clientY - p.y;
+      p.x = ev.clientX;
+      p.y = ev.clientY;
+      if (pts.size >= 2) {
+        const [a, b] = [...pts.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch > 0) this.game.photoOrbit(0, 0, (pinch - d) * 0.03);
+        pinch = d;
+      } else this.game.photoOrbit(-dx * 0.008, dy * 0.006, 0);
+    });
+    const up = (ev: PointerEvent): void => {
+      pts.delete(ev.pointerId);
+      if (pts.size < 2) pinch = 0;
+    };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('wheel', (ev) => {
+      ev.preventDefault();
+      this.game.photoOrbit(0, 0, ev.deltaY * 0.01);
+    }, { passive: false });
+    for (const b of Array.from(document.querySelectorAll<HTMLElement>('#photo-filters .chip'))) {
+      b.addEventListener('click', () => {
+        this.sfx('ui');
+        this.setPhotoFilter(b.dataset.filter ?? 'none');
+      });
+    }
+    const fov = $('photo-fov') as HTMLInputElement;
+    fov.addEventListener('input', () => this.game.setPhotoFov(Number(fov.value)));
   }
 
   handleConfirm(): void {
@@ -1297,6 +1478,10 @@ export class UI implements GameHooks {
     }, 'confirm');
     click('btn-restart', () => this.handleRestart());
     click('btn-pause-settings', () => this.openSettings('pause'));
+    click('btn-photo', () => this.openPhoto());
+    click('btn-photo-exit', () => this.closePhoto(), 'back');
+    click('btn-photo-snap', () => this.snapPhoto(), null);
+    this.bindPhoto();
     click('btn-quit', () => this.goMenu(), 'back');
     click('btn-again', () => this.startRace(this.game.mode), null);
     click('btn-over-garage', () => {

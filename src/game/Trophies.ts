@@ -39,6 +39,7 @@ export const TROPHIES: TrophyDef[] = [
   { id: 'legend', name: 'Street Legend', desc: 'Earn all 75 career stars', reward: 2500, test: (_r, d) => stars(d) >= 75 },
   { id: 'tunnel', name: 'Mole', desc: 'Drive 10 km in one run on Alpine Pass or Midnight Expressway', reward: 300, test: (r) => r.distance >= 10000 && (r.track === 'alpine' || r.track === 'expressway') },
   { id: 'stylist', name: 'Custom Job', desc: 'Give a car a paint job in the paint shop', reward: 150, test: (_r, d) => Object.keys(d.custom).length > 0 },
+  { id: 'escape', name: 'Escape Artist', desc: 'Escape a Pursuit', reward: 400, test: (r) => r.mode === 'pursuit' && r.reason === 'finished' },
   { id: 'speed500', name: 'Five Hundred', desc: 'Hit 500 km/h', reward: 800, test: (r) => r.maxSpeed >= 500 },
 ];
 

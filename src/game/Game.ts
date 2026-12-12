@@ -1,4 +1,4 @@
-import { Color, Material, Mesh, Texture, Vector3 } from 'three';
+import { Color, Material, Mesh, Quaternion, Texture, Vector3 } from 'three';
 import type { AudioEngine } from '../audio/AudioEngine';
 import { Engine, QUALITY, isMobile, type QualityLevel } from '../core/Engine';
 import type { Input } from '../core/Input';
@@ -24,7 +24,7 @@ import { applyCustom } from '../vehicles/customize';
 import type { CarCustom } from './paint';
 import { Cup } from './Cup';
 import type { MissionReport } from './Missions';
-import { KNOCKOUT_GATE, RACE_SETUP, Run, THRILL_CRASH, TRAP_COUNT, isRaceMode, type RunResult } from './Run';
+import { KNOCKOUT_GATE, PURSUIT_DISTANCE, PURSUIT_UNITS, RACE_SETUP, Run, THRILL_CRASH, TRAP_COUNT, isRaceMode, type RunResult } from './Run';
 import { dailySpec, type DailySpec } from './Daily';
 import type { CareerEvent } from './Career';
 import type { GameMode, Save } from './Save';
@@ -79,6 +79,9 @@ export interface Hud {
   trapTotal: number;
   /** daily challenge target score */
   target: number;
+  /** pursuit: busted meter (0..1) and the nearest police unit's distance behind (m) */
+  heat: number;
+  copGap: number;
 }
 
 export interface GameHooks {
@@ -102,6 +105,8 @@ export class Game {
   state: GameState = 'menu';
   mode: GameMode = 'endless';
   readonly hud: Hud = {
+    heat: 0,
+    copGap: 0,
     speed: 0,
     gear: 1,
     rpm: 0,
@@ -384,6 +389,7 @@ export class Game {
     this.world.rebuildAll(this.startS);
     this.traffic.reset(this.seed);
     this.racers.stop();
+    this.audio.setSiren(0);
     this.traffic.obstacles = [];
     this.pickups.reset(this.seed, this.startS);
     this.flames.clear();
@@ -402,6 +408,7 @@ export class Game {
   private setState(s: GameState): void {
     const prev = this.state;
     if (prev === s) return;
+    if (prev === 'paused' && this.photo) this.exitPhoto();
     this.state = s;
     this.stateT = 0;
     this.dirtyRender = true;
@@ -540,6 +547,7 @@ export class Game {
     this.traffic.reset(this.seed);
     const race = isRaceMode(mode);
     this.racers.stop();
+    this.audio.setSiren(0);
     this.traffic.obstacles = [];
     this.finishS = Infinity;
     this.playerFinishT = -1;
@@ -561,11 +569,24 @@ export class Game {
       this.racerPassT = this.racers.list.map(() => -99);
       if (setup.distance < Infinity) this.finishS = this.startS + setup.distance;
     }
+    if (mode === 'pursuit') {
+      this.racers.startPursuit(this.seed, PURSUIT_UNITS, this.startS, START_LANE);
+      this.raceCtx.pace = 1;
+      this.raceCtx.level = this.save.data.settings.difficulty;
+      this.run.placeMult = AI_LEVELS[this.raceCtx.level].coins;
+      this.traffic.obstacles = this.racers.list;
+      this.racerAhead = this.racers.list.map(() => false);
+      this.racerPassT = this.racers.list.map(() => -99);
+      this.finishS = this.startS + PURSUIT_DISTANCE;
+      this.heatWarned = false;
+      this.evaded = false;
+      this.pursuitCalled = false;
+    }
     const params = this.run.trafficParams(QUALITY[this.quality].trafficCap);
     this.traffic.populate(this.startS, this.sim.x, params, race ? 160 : 90, 520);
     this.pickups.reset(this.seed, this.startS);
     if (mode === 'timeattack') this.pickups.setGate(0, this.run.nextCheckpoint);
-    if (mode === 'race' || mode === 'duel' || mode === 'cup') this.pickups.setGate(0, this.finishS);
+    if (mode === 'race' || mode === 'duel' || mode === 'cup' || mode === 'pursuit') this.pickups.setGate(0, this.finishS);
     if (mode === 'speedtrap') this.pickups.setGate(0, this.run.nextCheckpoint);
     if (mode === 'knockout') this.pickups.setGate(0, this.startS + KNOCKOUT_GATE);
     this.rivalNextS = this.startS + 900;
@@ -590,10 +611,95 @@ export class Game {
     this.startRace(this.mode, this.event);
   }
 
+  // ------------------------------------------------------------------ photo mode
+
+  /** Photo mode (from pause): a free orbit camera around the frozen car. */
+  photo = false;
+  private photoCam = { yaw: 0, pitch: 0.18, dist: 7.5, tYaw: 0, tPitch: 0.18, tDist: 7.5, fov: 50 };
+  private photoSaved = { pos: new Vector3(), quat: new Quaternion(), fov: 62 };
+
+  enterPhoto(): void {
+    if (this.state !== 'paused' || this.photo) return;
+    const cam = this.engine.camera;
+    this.photoSaved.pos.copy(cam.position);
+    this.photoSaved.quat.copy(cam.quaternion);
+    this.photoSaved.fov = cam.fov;
+    // start from the current chase view
+    const p = this.car.pos;
+    const yaw = Math.atan2(cam.position.x - p.x, cam.position.z - p.z);
+    const pc = this.photoCam;
+    pc.yaw = pc.tYaw = yaw;
+    pc.pitch = pc.tPitch = 0.16;
+    pc.dist = pc.tDist = 7.5;
+    pc.fov = 50;
+    this.speedLines.mesh.visible = false;
+    this.photo = true;
+  }
+
+  exitPhoto(): void {
+    if (!this.photo) return;
+    this.photo = false;
+    const cam = this.engine.camera;
+    cam.position.copy(this.photoSaved.pos);
+    cam.quaternion.copy(this.photoSaved.quat);
+    cam.fov = this.photoSaved.fov;
+    cam.updateProjectionMatrix();
+    this.speedLines.mesh.visible = true;
+    this.dirtyRender = true;
+  }
+
+  /** Orbit (radians), tilt (radians) and zoom (metres) the photo camera. */
+  photoOrbit(dYaw: number, dPitch: number, dDist: number): void {
+    const pc = this.photoCam;
+    pc.tYaw += dYaw;
+    pc.tPitch = clamp(pc.tPitch + dPitch, -0.05, 1.35);
+    pc.tDist = clamp(pc.tDist + dDist, 3.2, 22);
+  }
+
+  setPhotoFov(fov: number): void {
+    this.photoCam.fov = clamp(fov, 20, 90);
+  }
+
+  private updatePhotoCamera(dt: number): void {
+    const pc = this.photoCam;
+    const k = 1 - Math.exp(-12 * dt);
+    pc.yaw += (pc.tYaw - pc.yaw) * k;
+    pc.pitch += (pc.tPitch - pc.pitch) * k;
+    pc.dist += (pc.tDist - pc.dist) * k;
+    const cam = this.engine.camera;
+    const p = this.car.pos;
+    const ty = p.y + 0.75;
+    const cp = Math.cos(pc.pitch);
+    cam.position.set(p.x + Math.sin(pc.yaw) * cp * pc.dist, ty + Math.sin(pc.pitch) * pc.dist, p.z + Math.cos(pc.yaw) * cp * pc.dist);
+    // keep the lens above the road surface
+    this.track.frameAt(this.sim.s, this.F);
+    cam.position.y = Math.max(cam.position.y, this.F.y + 0.35);
+    cam.lookAt(p.x, ty, p.z);
+    if (Math.abs(cam.fov - pc.fov) > 0.01) {
+      cam.fov += (pc.fov - cam.fov) * k;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  /** Render the current view and return it as a PNG data URL (with an optional CSS filter). */
+  snapshot(filter = 'none'): string {
+    this.engine.render();
+    const src = this.engine.renderer.domElement;
+    if (filter === 'none') return src.toDataURL('image/png');
+    const c = document.createElement('canvas');
+    c.width = src.width;
+    c.height = src.height;
+    const ctx = c.getContext('2d')!;
+    ctx.filter = filter;
+    ctx.drawImage(src, 0, 0);
+    return c.toDataURL('image/png');
+  }
+
   pause(): void {
     if (this.state !== 'racing' && this.state !== 'countdown') return;
     this.pausedFrom = this.state;
     this.audio.setEngineRunning(false);
+    this.audio.setSiren(0);
     this.input.releaseAll();
     this.setState('paused');
   }
@@ -601,6 +707,7 @@ export class Game {
   private pausedFrom: GameState = 'racing';
 
   resume(): void {
+    this.exitPhoto();
     if (this.state !== 'paused') return;
     this.audio.setEngineRunning(true);
     this.setState(this.pausedFrom);
@@ -624,6 +731,12 @@ export class Game {
     this.monitor(realDt);
     this.input.pollGamepad();
     if (this.state === 'paused') {
+      if (this.photo) {
+        this.updatePhotoCamera(dt);
+        this.engine.render();
+        this.dirtyRender = false;
+        return;
+      }
       if (this.dirtyRender) {
         this.engine.render();
         this.dirtyRender = false;
@@ -849,10 +962,13 @@ export class Game {
     }
 
     // rivals: one at a time, every ~1.8 km (not in the race modes: the whole field are rivals there)
-    if (isRaceMode(run.mode)) {
+    if (isRaceMode(run.mode) || run.mode === 'pursuit') {
       const res = run.tick(h, sim.s - prevS, sim.kmh);
       if (res === 'timeup') this.finish('timeup');
-      if (this.state === 'racing') this.checkRaceEnd();
+      if (this.state === 'racing') {
+        if (run.mode === 'pursuit') this.checkPursuitEnd();
+        else this.checkRaceEnd();
+      }
       return;
     }
     let rivalActive = !!this.traffic.rival;
@@ -900,6 +1016,10 @@ export class Game {
     const run = this.run!;
     const sim = this.sim;
     this.updateRacers(h, true);
+    if (run.mode === 'pursuit') {
+      this.pursuitStep(h);
+      return;
+    }
     const list = this.racers.list;
     const now = this.racers.clock;
     let passed: string | null = null;
@@ -974,6 +1094,65 @@ export class Game {
     this.finish('finished');
   }
 
+  private heatWarned = false;
+  private evaded = false;
+  private pursuitCalled = false;
+
+  /**
+   * Pursuit: police close in through traffic. The busted meter fills while units box you
+   * in (much faster when you are slow or surrounded) and drains when you break away.
+   */
+  private pursuitStep(h: number): void {
+    const run = this.run!;
+    const sim = this.sim;
+    if (!this.pursuitCalled && run.elapsed > 0.6) {
+      this.pursuitCalled = true;
+      this.hooks.popup('PURSUIT!', 'rival', `escape ${PURSUIT_DISTANCE / 1000} km`);
+      this.audio.play('warn');
+    }
+    let close = 0;
+    let nearest = Infinity;
+    for (const r of this.racers.list) {
+      const ds = r.s - sim.s;
+      if (ds > -11 && ds < 9 && Math.abs(r.x - sim.x) < 3.4) close++;
+      if (ds < 0) nearest = Math.min(nearest, -ds);
+      else nearest = Math.min(nearest, 0);
+    }
+    const slow = clamp((150 - sim.kmh) / 90, 0, 1);
+    if (close > 0) {
+      let rate = close * (0.06 + 0.2 * slow);
+      if (close >= 2) rate *= 1.5;
+      // a moment to recover after a crash
+      if (run.invuln > 0) rate *= 0.45;
+      run.heat = Math.min(1, run.heat + rate * h);
+    } else {
+      run.heat = Math.max(0, run.heat - (nearest > 160 ? 0.14 : 0.05) * h);
+    }
+    if (run.heat > 0.7 && !this.heatWarned) {
+      this.heatWarned = true;
+      this.hooks.popup('BOXED IN', 'crash', 'break away!');
+      this.audio.play('warn');
+    } else if (run.heat < 0.4) this.heatWarned = false;
+    // breaking away from every unit pays a bonus (again after they catch up)
+    if (nearest > 320 && !this.evaded) {
+      this.evaded = true;
+      run.score += 2500 * run.multiplier;
+      this.hooks.popup('EVADED', 'checkpoint', `+${Math.round(2500 * run.multiplier)}`);
+      this.audio.play('checkpoint');
+    } else if (nearest < 120) this.evaded = false;
+    // siren: loud when a unit is right behind, fading out past ~400 m
+    this.audio.setSiren(nearest < 400 ? 0.25 + 0.75 * (1 - nearest / 400) : 0);
+    if (run.heat >= 1) this.finish('busted');
+  }
+
+  private checkPursuitEnd(): void {
+    if (this.sim.s < this.finishS) return;
+    this.run!.place = 1;
+    this.hooks.popup('ESCAPED!', 'checkpoint', 'you lost them');
+    this.audio.play('checkpoint');
+    this.finish('finished');
+  }
+
   /** Door-to-door contact with an AI racer: shove, scrub speed, no crash. */
   private racerContact(h: number): void {
     const sim = this.sim;
@@ -1003,6 +1182,7 @@ export class Game {
     }
     if (this.contactT <= 0) {
       this.contactT = 0.5;
+      if (this.run!.mode === 'pursuit') this.run!.heat = Math.min(1, this.run!.heat + 0.08);
       this.run!.chain = 0;
       this.run!.chainTimer = 0;
       this.rig.addShake(0.3);
@@ -1111,18 +1291,26 @@ export class Game {
     }
     this.slowmo = 0.45;
     if (run.mode === 'endless' || run.mode === 'daily') this.hooks.popup('CRASH', 'crash', run.hearts === 1 ? 'last life!' : `${run.hearts} lives left`);
-    else if (isRaceMode(run.mode) || run.mode === 'speedtrap') this.hooks.popup('CRASH', 'crash', 'keep going!');
+    else if (run.mode === 'pursuit') {
+      run.heat = Math.min(1, run.heat + 0.3);
+      this.hooks.popup('CRASH', 'crash', 'they are closing in!');
+    } else if (isRaceMode(run.mode) || run.mode === 'speedtrap') this.hooks.popup('CRASH', 'crash', 'keep going!');
     else this.hooks.popup('CRASH', 'crash', run.mode === 'nearmiss' ? `-${THRILL_CRASH}s` : '-3s');
   }
 
   private finish(reason: RunResult['reason']): void {
     this.finishReason = reason;
+    this.audio.setSiren(0);
     this.timeScale = reason === 'wrecked' ? 0.35 : 1;
     this.spinV = reason === 'wrecked' ? (this.rng.chance(0.5) ? 1 : -1) * (2.5 + this.sim.v * 0.04) : 0;
     this.rig.setMode('crash');
     this.sim.draft = 0;
     if (reason === 'timeup') {
       this.hooks.popup("TIME'S UP", 'crash');
+      this.audio.play('gameover');
+    }
+    if (reason === 'busted') {
+      this.hooks.popup('BUSTED', 'crash', 'the police got you');
       this.audio.play('gameover');
     }
     this.setState('finishing');
@@ -1158,7 +1346,7 @@ export class Game {
     const run = this.run!;
     const result = run.result(this.finishReason);
     result.track = this.track.profile.id;
-    if (this.racers.active) {
+    if (this.racers.active && isRaceMode(run.mode)) {
       this.racers.standings(this.sim.s, this.playerFinishT, this.standingsTmp);
       result.order = this.standingsTmp.map((r) => ({ name: r.name, color: r.color, me: r.me, out: r.out }));
     }
@@ -1177,11 +1365,13 @@ export class Game {
       result.coins += result.daily.reward;
     }
     if (this.event) result.career = { event: this.event.id, ...this.save.recordEvent(this.event, result) };
+    result.mastery = this.save.recordMastery(this.carId, result.distance);
+    result.coins += result.mastery.reward;
     const report = this.save.applyProgress(result, result.cup?.done ? 150 : 0);
     result.trophies = this.save.checkTrophies(result);
     this.audio.setEngineRunning(false);
     this.audio.setMusic(0.45);
-    if (this.finishReason === 'wrecked' || this.finishReason === 'eliminated') this.audio.play('gameover');
+    if (this.finishReason === 'wrecked' || this.finishReason === 'eliminated' || this.finishReason === 'busted') this.audio.play('gameover');
     this.setState('gameover');
     this.hooks.gameOver(result, best, earned, report);
   }
@@ -1274,7 +1464,17 @@ export class Game {
     }
     h.rivalGap = this.traffic.rivalGap(sim.s);
     h.draft = sim.draft;
-    if (this.racers.active && run) {
+    h.heat = run ? run.heat : 0;
+    if (this.racers.active && run && run.mode === 'pursuit') {
+      let nearest = Infinity;
+      for (const r of this.racers.list) nearest = Math.min(nearest, Math.max(0, sim.s - r.s));
+      h.copGap = nearest;
+      h.togo = Math.max(0, this.finishS - sim.s);
+      h.position = 0;
+      h.field = 0;
+      h.standings.length = 0;
+      h.danger = run.heat > 0.6;
+    } else if (this.racers.active && run) {
       const rows = this.standingsTmp;
       h.position = this.racers.standings(sim.s, this.playerFinishT, rows);
       h.field = rows.length;

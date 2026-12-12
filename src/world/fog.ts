@@ -10,6 +10,10 @@ export const fogUniforms = {
   uFogSunColor: { value: new Color('#ffb070') },
   uFogSunAmt: { value: 1 },
   uFogHeight: { value: 0 },
+  /** linear sky colours for reflections (glass, water) */
+  uSkyZenith: { value: new Color('#2a64c4') },
+  uSkyMid: { value: new Color('#9cc0e8') },
+  uSunCol: { value: new Color('#ffffff') },
 };
 
 let installed = false;

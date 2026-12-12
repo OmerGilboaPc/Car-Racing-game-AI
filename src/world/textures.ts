@@ -196,6 +196,8 @@ export function roadTexture(anisotropy: number): Texture {
 export interface FacadeSet {
   map: Texture;
   windows: Texture;
+  /** white where there is window glass (drives the interior rooms in the shader) */
+  mask: Texture;
   /** metres covered by one texture tile horizontally / vertically */
   tileW: number;
   tileH: number;
@@ -221,9 +223,16 @@ export function facadeTextures(style: FacadeStyle, anisotropy: number, seed: num
   const fh = S / floors;
   const [c, ctx] = makeCanvas(S, S);
   const [ce, cte] = makeCanvas(S, S);
+  const [cm, ctm] = makeCanvas(S, S);
   const rng = new Rng(seed);
   cte.fillStyle = '#000';
   cte.fillRect(0, 0, S, S);
+  ctm.fillStyle = '#000';
+  ctm.fillRect(0, 0, S, S);
+  const glassAt = (x: number, y: number, w: number, h: number, on = true): void => {
+    ctm.fillStyle = on ? '#fff' : '#000';
+    ctm.fillRect(x, y, w, h);
+  };
   const warm = ['#ffcf8a', '#ffd9a0', '#ffc070', '#ffe2b8'];
   const cool = ['#cfe4ff', '#e8f1ff', '#b8d7ff'];
   const neon = ['#ff4fd8', '#33e5ff', '#8a7bff'];
@@ -251,6 +260,7 @@ export function facadeTextures(style: FacadeStyle, anisotropy: number, seed: num
           const shade = rng.range(-14, 14);
           ctx.fillStyle = `rgba(${120 + shade},${150 + shade},${185 + shade},0.35)`;
           ctx.fillRect(x + 2, y + 3, bw / 2 - 3, fh - 8);
+          glassAt(x + 2, y + 3, bw / 2 - 3, fh - 9);
           if (rng.chance(litChance)) {
             cte.fillStyle = litColor();
             cte.globalAlpha = rng.range(0.55, 1);
@@ -278,6 +288,7 @@ export function facadeTextures(style: FacadeStyle, anisotropy: number, seed: num
           const x = (b * bw) / 2;
           ctx.fillStyle = 'rgba(160,190,215,0.25)';
           ctx.fillRect(x + 2, y + fh * 0.24, bw / 2 - 4, fh * 0.48);
+          glassAt(x + 2, y + fh * 0.24, bw / 2 - 4, fh * 0.48);
           if (rng.chance(litChance)) {
             cte.fillStyle = litColor();
             cte.globalAlpha = rng.range(0.5, 1);
@@ -313,6 +324,7 @@ export function facadeTextures(style: FacadeStyle, anisotropy: number, seed: num
           ctx.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
           ctx.fillStyle = '#2c3440';
           ctx.fillRect(wx, wy, ww, wh);
+          glassAt(wx, wy, ww, wh);
           ctx.fillStyle = 'rgba(190,210,230,0.3)';
           ctx.fillRect(wx + 2, wy + 2, ww / 2 - 3, wh - 4);
           // balcony every other bay
@@ -340,6 +352,7 @@ export function facadeTextures(style: FacadeStyle, anisotropy: number, seed: num
           const y = f * fh;
           ctx.fillStyle = '#1b1f27';
           ctx.fillRect(x + 4, y + 4, bw / 3 - 8, fh - 10);
+          glassAt(x + 5, y + 4, bw / 3 - 9, fh - 10);
           ctx.fillStyle = 'rgba(120,140,170,0.18)';
           ctx.fillRect(x + 5, y + 5, 3, fh - 12);
           if (rng.chance(litChance - 0.05)) {
@@ -381,6 +394,9 @@ export function facadeTextures(style: FacadeStyle, anisotropy: number, seed: num
           ctx.fillStyle = '#efe9df';
           ctx.fillRect(wx, wy + wh / 2 - 1.5, ww, 3);
           ctx.fillRect(wx + ww / 2 - 1.5, wy, 3, wh);
+          glassAt(wx, wy, ww, wh);
+          glassAt(wx, wy + wh / 2 - 1.5, ww, 3, false);
+          glassAt(wx + ww / 2 - 1.5, wy, 3, wh, false);
           ctx.fillStyle = 'rgba(190,210,235,0.28)';
           ctx.fillRect(wx + 2, wy + 2, ww / 2 - 4, wh / 2 - 4);
           if (rng.chance(litChance + 0.06)) {
@@ -397,6 +413,7 @@ export function facadeTextures(style: FacadeStyle, anisotropy: number, seed: num
   return {
     map: finish(new CanvasTexture(c), true, anisotropy),
     windows: finish(new CanvasTexture(ce), true, anisotropy),
+    mask: finish(new CanvasTexture(cm), false, anisotropy),
     tileW: 24,
     tileH: 28,
   };
